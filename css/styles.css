@@ -63,3 +63,8 @@ h1{font-size:clamp(1.9rem,5vw,2.9rem);line-height:1.1;letter-spacing:-.03em;marg
 .cols p{margin:0;color:var(--mute);font-size:.94rem}
 footer{border-top:1px solid var(--line);margin-top:36px;padding:22px 0 40px;color:var(--mute);font-size:.88rem}
 @media(max-width:700px){.cols{grid-template-columns:1fr;gap:18px}.pill{display:none}.drop{padding:44px 16px}}
+.adv{margin:0 16px 14px;color:var(--mute);font-size:.92rem}
+.adv summary{cursor:pointer;color:var(--ink);font-weight:600}
+.adv label{display:inline-flex;align-items:center;gap:8px;margin-top:10px}
+.adv input{width:96px;font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+.adv p{margin:8px 0 0}

@@ -55,6 +55,11 @@
         <span class="sp"></span>
         <span id="count" style="color:var(--mute);font-size:.92rem">No area selected</span>
       </div>
+      <details class="adv" id="advbox" hidden>
+        <summary>Audio sync (video only)</summary>
+        <label>Audio offset in ms <input type="number" id="aoff" value="0" step="50" min="-2000" max="2000"></label>
+        <p>Leave this at 0 first. If the sound is late compared with the picture in your result, enter a negative number such as -150. If the sound is early, enter a positive number such as 150. Then process again.</p>
+      </details>
       <div class="prog" id="prog" hidden><div></div></div>
       <p class="note" id="status">Click and drag on the preview to draw a box over each watermark. Keep the box tight for the cleanest result.</p>
     </section>

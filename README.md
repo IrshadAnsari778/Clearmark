@@ -22,6 +22,22 @@ clearmark/
 Scripts are plain files loaded in order (`inpaint.js`, `app.js`, `processors.js`), so the
 site also works when `index.html` is opened directly from disk.
 
+## Video format
+
+Videos are saved as MP4 (H.264 + AAC) when the browser supports it, which is the case in recent
+desktop Chrome and Edge. Other browsers fall back to WebM. Phone galleries and YouTube may not open
+WebM, so convert it to MP4 with HandBrake or FFmpeg:
+
+```
+ffmpeg -i cleaned.webm -c:v libx264 -pix_fmt yuv420p -r 30 -crf 20 -c:a aac -movflags +faststart cleaned.mp4
+```
+
+## Audio sync
+
+The original audio is decoded and started at the first processed frame, which keeps sound and picture
+aligned. If a particular video still drifts slightly, use the Audio sync box on the editing screen
+(negative = sound earlier, positive = sound later) and process again.
+
 ## Run locally
 
 Open `index.html` in a browser. For video, a local server is more reliable:

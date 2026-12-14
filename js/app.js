@@ -2,7 +2,7 @@
 const $=id=>document.getElementById(id);
 const view=$('view'),vctx=view.getContext('2d');
 const base=document.createElement('canvas'),bctx=base.getContext('2d');
-let W=0,H=0,rects=[],cur=null,media=null,mode=null,busy=false,start=null;
+let W=0,H=0,rects=[],cur=null,media=null,mode=null,busy=false,start=null,curFile=null;
 
 function setStep(n){
   document.querySelectorAll('.step').forEach((s,i)=>{s.classList.toggle('on',i===n);s.classList.toggle('done',i<n)});
@@ -10,6 +10,7 @@ function setStep(n){
 }
 function load(f){
   if(!f)return;
+  curFile=f;
   $('err').textContent='';rects=[];cur=null;media=null;
   $('fname').textContent=f.name;
   const url=URL.createObjectURL(f);
@@ -38,6 +39,7 @@ dz.addEventListener('drop',e=>load(e.dataTransfer.files[0]));
 function init(w,h,src){
   W=w;H=h;base.width=view.width=w;base.height=view.height=h;
   bctx.drawImage(src,0,0);
+  $('advbox').hidden=mode!=='video';
   $('dims').textContent=w+' × '+h+' px · '+(mode==='video'?'video':'image');
   $('prog').hidden=true;
   $('status').textContent='Click and drag on the preview to draw a box over each watermark. Keep the box tight for the cleanest result.';
