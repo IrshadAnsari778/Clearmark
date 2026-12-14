@@ -18,7 +18,8 @@ async function doVideo(){
   const stream=c.captureStream(30);
   v.muted=false;v.volume=1;
   try{v.captureStream().getAudioTracks().forEach(t=>stream.addTrack(t))}catch(e){}
-  const mime=['video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm','video/mp4'].find(m=>window.MediaRecorder&&MediaRecorder.isTypeSupported(m));
+  // Prefer MP4 (H.264 + AAC) because phones, editors and YouTube all accept it. Fall back to WebM.
+  const mime=['video/mp4;codecs=avc1.640028,mp4a.40.2','video/mp4;codecs=avc1.42E01E,mp4a.40.2','video/mp4;codecs=avc1','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'].find(m=>window.MediaRecorder&&MediaRecorder.isTypeSupported(m));
   if(!mime)throw new Error('this browser can’t record video. Try desktop Chrome, Edge or Firefox.');
   const rec=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:8e6});
   const chunks=[];rec.ondataavailable=e=>e.data.size&&chunks.push(e.data);
@@ -36,5 +37,6 @@ async function doVideo(){
   await finished;v.muted=true;
   const type=mime.split(';')[0],url=URL.createObjectURL(new Blob(chunks,{type}));
   const pv=document.createElement('video');pv.src=url;pv.controls=true;pv.playsInline=true;
-  show(pv,url,'cleaned.'+(type==='video/mp4'?'mp4':'webm'),'Saved as '+(type==='video/mp4'?'MP4':'WebM')+'. Preview it below before downloading.');
+  const isMp4=type==='video/mp4';
+  show(pv,url,'cleaned.'+(isMp4?'mp4':'webm'),isMp4?'Saved as MP4, which works in phone galleries, editors and YouTube.':'Your browser can only save WebM. Phone galleries and YouTube may not open it, so convert it to MP4 with HandBrake or FFmpeg. Desktop Chrome or Edge can save MP4 directly.');
 }
