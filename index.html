@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Clearmark: remove watermarks from images and videos</title>
-<meta name="description" content="Free watermark remover for images and videos. Runs entirely in your browser, so your files never leave your device.">
+<title>Clearmark: remove or add watermarks on images and videos</title>
+<meta name="description" content="Free tool to remove watermarks from, or add your own watermark to, images and videos. Runs entirely in your browser, so your files never leave your device.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
 <link rel="stylesheet" href="css/styles.css">
@@ -19,13 +19,13 @@
 
 <main class="wrap">
   <section class="hero">
-    <h1>Remove watermarks from images and videos</h1>
-    <p>Upload a file, draw a box around the logo or text, and download the cleaned version. Free, with no sign-up and no upload to any server.</p>
+    <h1>Remove or add watermarks on images and videos</h1>
+    <p>Upload a file, draw a box around a logo to remove it, or add your own text or logo, then download the result. Free, with no sign-up and no upload to any server.</p>
   </section>
 
   <ol class="steps" aria-label="Progress">
     <li class="step on"><b>1</b>Add a file</li>
-    <li class="step"><b>2</b>Mark the watermark</li>
+    <li class="step"><b>2</b>Edit</li>
     <li class="step"><b>3</b>Download</li>
   </ol>
 
@@ -47,9 +47,26 @@
         <div class="meta"><b id="fname">file</b><span id="dims"></span></div>
         <button class="btn sec" id="again">Choose another file</button>
       </div>
+      <div class="tabs" role="tablist"><button class="tab on" id="tabRem" role="tab">Remove a watermark</button><button class="tab" id="tabAdd" role="tab">Add my watermark</button></div>
       <div class="stage"><canvas id="view"></canvas></div>
+      <div class="wmgrid" id="addPanel" hidden>
+        <label class="row full"><input type="checkbox" id="wmOn"><span style="color:var(--ink);font-weight:600">Add my watermark to the output</span></label>
+        <label>Type<select id="wmType"><option value="text">Text</option><option value="image">Logo image</option></select></label>
+        <label class="wt">Text<input type="text" id="wmText" value="© Your name"></label>
+        <label class="wi" hidden>Logo file (PNG with a transparent background works best)<input type="file" id="wmLogo" accept="image/*"></label>
+        <label class="wt">Font<select id="wmFont"><option value="Arial, Helvetica, sans-serif">Arial</option><option value="Verdana, Geneva, sans-serif">Verdana</option><option value="'Trebuchet MS', sans-serif">Trebuchet MS</option><option value="Georgia, serif">Georgia</option><option value="'Times New Roman', Times, serif">Times New Roman</option><option value="'Courier New', monospace">Courier New</option><option value="Impact, Haettenschweiler, sans-serif">Impact</option><option value="'Brush Script MT', cursive">Brush Script</option><option value="'Comic Sans MS', cursive">Comic Sans</option></select></label>
+        <label class="wt">Or use your own font file<input type="file" id="wmFontFile" accept=".ttf,.otf,.woff,.woff2"></label>
+        <label class="wt">Colour<input type="color" id="wmColor" value="#ffffff"></label>
+        <label><span>Size <b id="vSize">5%</b></span><input type="range" id="wmSize" min="1" max="40" value="5"></label>
+        <label><span>Opacity <b id="vOp">60%</b></span><input type="range" id="wmOp" min="5" max="100" value="60"></label>
+        <label><span>Rotation <b id="vRot">0°</b></span><input type="range" id="wmRot" min="-90" max="90" value="0"></label>
+        <label>Position<select id="wmPos"><option value="br">Bottom right</option><option value="bl">Bottom left</option><option value="tr">Top right</option><option value="tl">Top left</option><option value="c">Centre</option><option value="custom">Custom (dragged)</option></select></label>
+        <label class="row wt"><input type="checkbox" id="wmBold">Bold</label>
+        <label class="row wt"><input type="checkbox" id="wmShadow" checked>Soft shadow</label>
+        <p class="note full" style="padding:0">Size is a percentage of the picture width. Standard fonts depend on your device, so upload a font file if you need an exact look.</p>
+      </div>
       <div class="tools">
-        <button class="btn" id="go" disabled>Remove watermark</button>
+        <button class="btn" id="go" disabled>Process file</button>
         <button class="btn sec" id="undo">Undo last box</button>
         <button class="btn sec" id="clear">Clear all</button>
         <span class="sp"></span>
@@ -67,7 +84,7 @@
     <!-- Step 3 -->
     <section id="s-res" hidden>
       <div class="bar-top">
-        <div class="meta"><b>Your cleaned file is ready</b><span id="rnote"></span></div>
+        <div class="meta"><b>Your file is ready</b><span id="rnote"></span></div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <button class="btn sec" id="back">Adjust boxes</button>
           <a class="btn" id="dl" download>Download</a>
@@ -88,6 +105,7 @@
 
 <script src="js/inpaint.js"></script>
 <script src="js/app.js"></script>
+<script src="js/watermark.js"></script>
 <script src="js/processors.js"></script>
 </body>
 </html>

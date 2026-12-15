@@ -2,7 +2,7 @@
 async function doImage(){
   const c=document.createElement('canvas');c.width=W;c.height=H;
   const ctx=c.getContext('2d',{willReadFrequently:true});ctx.drawImage(media,0,0);
-  fill(ctx,rects);
+  fill(ctx,rects);drawWatermark(ctx,W,H);
   const orig=document.createElement('canvas');orig.width=W;orig.height=H;orig.getContext('2d').drawImage(base,0,0);
   c.className='top';
   const ba=document.createElement('div');ba.className='ba';ba.style.setProperty('--p','50%');
@@ -10,7 +10,7 @@ async function doImage(){
   ba.insertAdjacentHTML('beforeend','<span class="tag l">Original</span><span class="tag r">Cleaned</span><div class="line"></div><input type="range" min="0" max="100" value="50" aria-label="Drag to compare original and cleaned">');
   ba.querySelector('input').oninput=e=>ba.style.setProperty('--p',e.target.value+'%');
   const blob=await new Promise(r=>c.toBlob(r,'image/png'));
-  show(ba,URL.createObjectURL(blob),'cleaned.png','Drag the slider to compare. Saved as PNG.');
+  show(ba,URL.createObjectURL(blob),'output.png','Drag the slider to compare. Saved as PNG.');
 }
 async function doVideo(){
   const v=media,c=document.createElement('canvas');c.width=W;c.height=H;
@@ -46,7 +46,7 @@ async function doVideo(){
   let audioStarted=false;
   const startAudio=()=>{if(asrc&&!audioStarted){audioStarted=true;asrc.start(ac.currentTime+Math.max(0,off))}};
   const frame=()=>{
-    ctx.drawImage(v,0,0);fill(ctx,rects);
+    ctx.drawImage(v,0,0);fill(ctx,rects);drawWatermark(ctx,W,H);
     if(manual&&vt.requestFrame)vt.requestFrame();
     startAudio();
     const p=v.currentTime/v.duration;setBar(p);
@@ -66,5 +66,5 @@ async function doVideo(){
   const type=mime.split(';')[0],url=URL.createObjectURL(new Blob(chunks,{type}));
   const pv=document.createElement('video');pv.src=url;pv.controls=true;pv.playsInline=true;
   const isMp4=type==='video/mp4';
-  show(pv,url,'cleaned.'+(isMp4?'mp4':'webm'),isMp4?'Saved as MP4, which works in phone galleries, editors and YouTube.':'Your browser can only save WebM. Phone galleries and YouTube may not open it, so convert it to MP4 with HandBrake or FFmpeg. Desktop Chrome or Edge can save MP4 directly.');
+  show(pv,url,'output.'+(isMp4?'mp4':'webm'),isMp4?'Saved as MP4, which works in phone galleries, editors and YouTube.':'Your browser can only save WebM. Phone galleries and YouTube may not open it, so convert it to MP4 with HandBrake or FFmpeg. Desktop Chrome or Edge can save MP4 directly.');
 }

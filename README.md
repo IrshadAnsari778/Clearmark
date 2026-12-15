@@ -13,13 +13,14 @@ clearmark/
 ├── js/
 │   ├── inpaint.js      The fill algorithm
 │   ├── app.js          UI state, file loading, selection boxes
+│   ├── watermark.js    Add-your-own watermark (text or logo)
 │   └── processors.js   Image and video processing
 ├── assets/
 │   └── favicon.svg
 └── README.md
 ```
 
-Scripts are plain files loaded in order (`inpaint.js`, `app.js`, `processors.js`), so the
+Scripts are plain files loaded in order (`inpaint.js`, `app.js`, `watermark.js`, `processors.js`), so the
 site also works when `index.html` is opened directly from disk.
 
 ## Video format
