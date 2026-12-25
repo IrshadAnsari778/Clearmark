@@ -73,6 +73,7 @@ $('mgGo').onclick=async()=>{
   let ac=null,rec=null;
   try{
     const[W,H]=outSize(),fit=$('mgFit').value;
+    const off=(parseInt($('mgOff').value,10)||0)/1000; // positive = sound later, negative = sound earlier
     const c=document.createElement('canvas');c.width=W;c.height=H;
     const ctx=c.getContext('2d');
     const manual=typeof CanvasCaptureMediaStreamTrack!=='undefined'&&'requestFrame' in CanvasCaptureMediaStreamTrack.prototype;
@@ -102,9 +103,18 @@ $('mgGo').onclick=async()=>{
       let src=null;
       await new Promise(res=>{
         let started=false;
-        const frame=()=>{
+        const frame=(now,meta)=>{
           drawFit(ctx,v,W,H,fit);if(manual&&vt.requestFrame)vt.requestFrame();
-          if(!started){started=true;if(buf){src=ac.createBufferSource();src.buffer=buf;src.connect(dest);src.start()}}
+          if(!started){
+            started=true;
+            if(buf){
+              // Start the sound at the exact point of the picture that is on screen, so play-start lag doesn't push them apart.
+              const mt=meta&&meta.mediaTime!=null?meta.mediaTime:v.currentTime;
+              const from=Math.min(Math.max(0,mt+Math.max(0,-off)),Math.max(0,buf.duration-.01));
+              src=ac.createBufferSource();src.buffer=buf;src.connect(dest);
+              src.start(ac.currentTime+Math.max(0,off),from);
+            }
+          }
           const p=(done+v.currentTime)/total;mgBar(Math.min(1,p));
           $('mgStatus').textContent='Merging clip '+(i+1)+' of '+clips.length+'… '+Math.round(100*Math.min(1,p))+'%. Keep this tab open.';
           if(v.ended)return;

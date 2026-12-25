@@ -91,3 +91,4 @@ footer{border-top:1px solid var(--line);margin-top:36px;padding:22px 0 40px;colo
 .clip button{font:inherit;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:8px;padding:4px 10px;cursor:pointer}
 .clip button:disabled{opacity:.35;cursor:default}
 @media(max-width:700px){.clip .du{display:none}}
+.wmgrid input[type=number]{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);width:120px}

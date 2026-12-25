@@ -111,6 +111,7 @@
       <div class="wmgrid">
         <label>Output size<select id="mgSize"><option value="first">Same as the first clip</option><option value="1080p">1920 × 1080 (landscape)</option><option value="720p">1280 × 720 (landscape)</option><option value="vert">1080 × 1920 (vertical, for Shorts or Reels)</option></select></label>
         <label>When a clip’s shape differs<select id="mgFit"><option value="fit">Fit inside, with black bars</option><option value="fill">Fill the frame and crop the edges</option></select></label>
+        <label>Audio sync in ms (use a negative number if the sound is late, a positive one if it is early)<input type="number" id="mgOff" value="0" step="50" min="-2000" max="2000"></label>
       </div>
       <div class="tools">
         <button class="btn" id="mgGo" disabled>Merge clips</button>
