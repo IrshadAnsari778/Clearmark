@@ -58,9 +58,9 @@ function outSize(){
   if(m==='1080p')return[1920,1080];if(m==='720p')return[1280,720];if(m==='vert')return[1080,1920];
   return[(clips[0].w&~1)||1280,(clips[0].h&~1)||720];
 }
-function drawFit(ctx,v,W,H,fit){
-  const vw=v.videoWidth,vh=v.videoHeight,s=fit==='fill'?Math.max(W/vw,H/vh):Math.min(W/vw,H/vh),dw=vw*s,dh=vh*s;
-  ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);ctx.drawImage(v,(W-dw)/2,(H-dh)/2,dw,dh);
+function drawFit(ctx,el,vw,vh,W,H,fit){
+  const s=fit==='fill'?Math.max(W/vw,H/vh):Math.min(W/vw,H/vh),dw=vw*s,dh=vh*s;
+  ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);ctx.drawImage(el,(W-dw)/2,(H-dh)/2,dw,dh);
 }
 function pickMime(){
   return['video/mp4;codecs=avc1.640028,mp4a.40.2','video/mp4;codecs=avc1.42E01E,mp4a.40.2','video/mp4;codecs=avc1','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'].find(m=>window.MediaRecorder&&MediaRecorder.isTypeSupported(m));
@@ -74,6 +74,7 @@ $('mgGo').onclick=async()=>{
   try{
     const[W,H]=outSize(),fit=$('mgFit').value;
     const off=(parseInt($('mgOff').value,10)||0)/1000; // positive = sound later, negative = sound earlier
+    const adelay=Math.max(0,off),vdelay=Math.max(0,-off)*1000; // delay the sound, or (for negative values) the picture
     const c=document.createElement('canvas');c.width=W;c.height=H;
     const ctx=c.getContext('2d');
     const manual=typeof CanvasCaptureMediaStreamTrack!=='undefined'&&'requestFrame' in CanvasCaptureMediaStreamTrack.prototype;
@@ -87,45 +88,39 @@ $('mgGo').onclick=async()=>{
     rec=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:8e6});
     const chunks=[];rec.ondataavailable=e=>e.data.size&&chunks.push(e.data);
     const finished=new Promise(r=>rec.onstop=r);
-    const dec=async f=>{try{return await ac.decodeAudioData(await f.arrayBuffer())}catch(e){return null}};
     const prep=async i=>{
       const cl=clips[i],v=document.createElement('video');
-      v.muted=true;v.playsInline=true;v.preload='auto';v.src=cl.url;
+      v.playsInline=true;v.preload='auto';v.src=cl.url;
       await new Promise((res,rej)=>{v.onloadeddata=res;v.onerror=()=>rej(new Error('“'+cl.file.name+'” couldn’t be played.'))});
-      return{v,buf:await dec(cl.file)};
+      // Send this clip's own sound into the recording. The browser keeps it locked to the clip's picture,
+      // so every clip stays in sync no matter how long it took to start.
+      const ms=ac.createMediaElementSource(v);
+      if(adelay>0){const d=ac.createDelay(3);d.delayTime.value=adelay;ms.connect(d);d.connect(dest)}else ms.connect(dest);
+      return{v};
     };
+    const paint=(el,sw,sh)=>{drawFit(ctx,el,sw,sh,W,H,fit);if(manual&&vt.requestFrame)vt.requestFrame()};
     const total=clips.reduce((a,x)=>a+x.dur,0);let done=0;
     let next=prep(0);
     rec.start();
     for(let i=0;i<clips.length;i++){
-      const{v,buf}=await next;
+      const{v}=await next;
       next=i+1<clips.length?prep(i+1):null;if(next)next.catch(()=>{});
-      let src=null;
       await new Promise(res=>{
-        let started=false;
-        const frame=(now,meta)=>{
-          drawFit(ctx,v,W,H,fit);if(manual&&vt.requestFrame)vt.requestFrame();
-          if(!started){
-            started=true;
-            if(buf){
-              // Start the sound at the exact point of the picture that is on screen, so play-start lag doesn't push them apart.
-              const mt=meta&&meta.mediaTime!=null?meta.mediaTime:v.currentTime;
-              const from=Math.min(Math.max(0,mt+Math.max(0,-off)),Math.max(0,buf.duration-.01));
-              src=ac.createBufferSource();src.buffer=buf;src.connect(dest);
-              src.start(ac.currentTime+Math.max(0,off),from);
-            }
-          }
-          const p=(done+v.currentTime)/total;mgBar(Math.min(1,p));
-          $('mgStatus').textContent='Merging clip '+(i+1)+' of '+clips.length+'… '+Math.round(100*Math.min(1,p))+'%. Keep this tab open.';
+        const frame=()=>{
+          if(vdelay)createImageBitmap(v).then(bm=>setTimeout(()=>{paint(bm,bm.width,bm.height);bm.close()},vdelay));
+          else paint(v,v.videoWidth,v.videoHeight);
+          const p=Math.min(1,(done+v.currentTime)/total);mgBar(p);
+          $('mgStatus').textContent='Merging clip '+(i+1)+' of '+clips.length+'… '+Math.round(100*p)+'%. Keep this tab open.';
           if(v.ended)return;
           v.requestVideoFrameCallback?v.requestVideoFrameCallback(frame):requestAnimationFrame(frame);
         };
-        v.onended=()=>{try{src&&src.stop()}catch(_){}res()};
+        v.onended=()=>res();
         v.play().then(frame);
       });
+      if(vdelay)await sleep(vdelay+30);
       done+=clips[i].dur;
     }
-    await sleep(250);rec.stop();await finished;
+    await sleep(250+adelay*1000);rec.stop();await finished;
     const type=mime.split(';')[0],isMp4=type==='video/mp4',url=URL.createObjectURL(new Blob(chunks,{type}));
     const pv=document.createElement('video');pv.src=url;pv.controls=true;pv.playsInline=true;
     $('mgOut').innerHTML='';$('mgOut').appendChild(pv);
