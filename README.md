@@ -15,13 +15,15 @@ clearmark/
 │   ├── app.js          UI state, file loading, selection boxes
 │   ├── watermark.js    Add-your-own watermark (text or logo)
 │   ├── merge.js        Merge several clips into one video
-│   └── processors.js   Image and video processing
+│   ├── processors.js   Image and video processing
+│   └── vendor/
+│       └── mp4-muxer.js  MP4 writer library (MIT licence, see mp4-muxer.LICENSE)
 ├── assets/
 │   └── favicon.svg
 └── README.md
 ```
 
-Scripts are plain files loaded in order (`inpaint.js`, `app.js`, `watermark.js`, `merge.js`, `processors.js`), so the
+Scripts are plain files loaded in order (`inpaint.js`, `app.js`, `watermark.js`, `vendor/mp4-muxer.js`, `merge.js`, `processors.js`), so the
 site also works when `index.html` is opened directly from disk.
 
 ## Video format
@@ -39,6 +41,13 @@ ffmpeg -i cleaned.webm -c:v libx264 -pix_fmt yuv420p -r 30 -crf 20 -c:a aac -mov
 The original audio is decoded and started at the first processed frame, which keeps sound and picture
 aligned. If a particular video still drifts slightly, use the Audio sync box on the editing screen
 (negative = sound earlier, positive = sound later) and process again.
+
+## How merging keeps sound and picture in sync
+
+Merge uses the browser's WebCodecs, so every picture and every block of sound gets an exact timestamp
+on one shared timeline. It does not depend on how busy the computer is. Browsers without WebCodecs
+fall back to a live-recording method, which can drift slightly. The Audio sync box on the merge
+screen shifts the sound by a fixed amount if you ever need it (positive = later, negative = earlier).
 
 ## Run locally
 

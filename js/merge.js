@@ -67,7 +67,7 @@ function pickMime(){
 }
 function mgBar(p){$('mgProg').hidden=false;$('mgProg').firstChild.style.width=(p*100)+'%'}
 
-$('mgGo').onclick=async()=>{
+async function legacyMerge(){
   if(mgBusy||clips.length<2)return;
   mgBusy=true;$('mgGo').disabled=true;$('mgResult').hidden=true;
   let ac=null,rec=null;
@@ -134,4 +134,131 @@ $('mgGo').onclick=async()=>{
   }
   if(ac){try{ac.close()}catch(_){}}
   mgBusy=false;mgRender();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Exact merge (WebCodecs). Every picture and every block of sound gets an exact timestamp on one
+// shared timeline, so sound and lips stay together however busy the computer is. If this browser
+// can't do it, legacyMerge() above is used instead.
+// ---------------------------------------------------------------------------------------------
+async function exactMerge(){
+  const[W,H]=outSize(),fit=$('mgFit').value,off=(parseInt($('mgOff').value,10)||0)/1000;
+  const FPS=30,SR=48000,CH=2;
+  if(!window.VideoEncoder||!window.AudioEncoder||!window.VideoFrame||!window.AudioData||!window.OfflineAudioContext||
+     typeof Mp4Muxer==='undefined'||!('requestVideoFrameCallback' in HTMLVideoElement.prototype))return false;
+  let vc=null,acfg=null;
+  for(const[codec,mux]of[['avc1.640028','avc'],['avc1.4d0028','avc'],['avc1.42001f','avc'],['vp09.00.40.08','vp9']]){
+    try{if((await VideoEncoder.isConfigSupported({codec,width:W,height:H,bitrate:8e6,framerate:FPS})).supported){vc={codec,mux};break}}catch(e){}
+  }
+  for(const[codec,mux]of[['mp4a.40.2','aac'],['opus','opus']]){
+    try{if((await AudioEncoder.isConfigSupported({codec,sampleRate:SR,numberOfChannels:CH,bitrate:128000})).supported){acfg={codec,mux};break}}catch(e){}
+  }
+  if(!vc||!acfg)return false;
+
+  mgBusy=true;$('mgGo').disabled=true;$('mgResult').hidden=true;
+  let venc=null,aenc=null;
+  try{
+    const target=new Mp4Muxer.ArrayBufferTarget();
+    const muxer=new Mp4Muxer.Muxer({target,video:{codec:vc.mux,width:W,height:H},audio:{codec:acfg.mux,sampleRate:SR,numberOfChannels:CH},fastStart:'in-memory'});
+    let encErr=null;
+    venc=new VideoEncoder({output:(c,m)=>muxer.addVideoChunk(c,m),error:e=>{encErr=e}});
+    venc.configure({codec:vc.codec,width:W,height:H,bitrate:8e6,framerate:FPS,latencyMode:'quality'});
+    aenc=new AudioEncoder({output:(c,m)=>muxer.addAudioChunk(c,m),error:e=>{encErr=e}});
+    aenc.configure({codec:acfg.codec,sampleRate:SR,numberOfChannels:CH,bitrate:128000});
+
+    const cv=document.createElement('canvas');cv.width=W;cv.height=H;
+    const ctx=cv.getContext('2d');ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);
+    const dctx=new OfflineAudioContext(CH,1,SR);
+    const total=clips.reduce((a,x)=>a+x.dur,0);
+
+    // ---- sound: each clip contributes exactly its own length, so the sound stays continuous ----
+    let aPos=0; // samples already sent to the audio encoder
+    const pushAudio=async(L,R)=>{
+      const CH_SZ=SR; // one second per block
+      for(let i=0;i<L.length;i+=CH_SZ){
+        const n=Math.min(CH_SZ,L.length-i),d=new Float32Array(n*2);
+        d.set(L.subarray(i,i+n),0);d.set(R.subarray(i,i+n),n);
+        const ad=new AudioData({format:'f32-planar',sampleRate:SR,numberOfFrames:n,numberOfChannels:2,timestamp:Math.round(aPos*1e6/SR),data:d});
+        aenc.encode(ad);ad.close();aPos+=n;
+        while(aenc.encodeQueueSize>8)await sleep(5);
+      }
+    };
+    const shift=Math.round(off*SR); // positive: sound later. negative: sound earlier.
+    if(shift>0)await pushAudio(new Float32Array(shift),new Float32Array(shift));
+    let skip=shift<0?-shift:0;
+    const clipAudio=async(i)=>{
+      const n=Math.round(clips[i].dur*SR),L=new Float32Array(n),R=new Float32Array(n);
+      try{
+        const b=await dctx.decodeAudioData(await clips[i].file.arrayBuffer());
+        const m=Math.min(n,b.length),l=b.getChannelData(0),r=b.numberOfChannels>1?b.getChannelData(1):l;
+        L.set(l.subarray(0,m));R.set(r.subarray(0,m));
+      }catch(e){/* no sound in this clip: keep silence */}
+      let a=L,c=R;
+      if(skip>0){const k=Math.min(skip,n);a=L.subarray(k);c=R.subarray(k);skip-=k}
+      if(a.length)await pushAudio(a,c);
+    };
+
+    // ---- picture: frames are placed on an exact 30 fps grid by their real position in the clip ----
+    let nextK=0,first=true;
+    const emit=()=>{
+      const vf=new VideoFrame(cv,{timestamp:Math.round(nextK*1e6/FPS),duration:Math.round(1e6/FPS)});
+      venc.encode(vf,{keyFrame:nextK%60===0});vf.close();nextK++;
+    };
+    const loadClip=async i=>{
+      const cl=clips[i],v=document.createElement('video');
+      v.muted=true;v.playsInline=true;v.preload='auto';v.src=cl.url;
+      await new Promise((res,rej)=>{v.onloadeddata=res;v.onerror=()=>rej(new Error('“'+cl.file.name+'” couldn’t be played.'))});
+      return v;
+    };
+    let g0=0,nextV=loadClip(0);
+    for(let i=0;i<clips.length;i++){
+      const v=await nextV;
+      nextV=i+1<clips.length?loadClip(i+1):null;if(nextV)nextV.catch(()=>{});
+      $('mgStatus').textContent='Preparing clip '+(i+1)+' of '+clips.length+'…';
+      await clipAudio(i);
+      await new Promise((res,rej)=>{
+        let chain=Promise.resolve();
+        const handle=async meta=>{
+          if(encErr)throw encErr;
+          const g=g0+meta.mediaTime;let k=Math.round(g*FPS);
+          if(first)k=0;
+          if(k<nextK)return;                       // extra frame for this slot: drop it
+          if(first){first=false;nextK=k}
+          while(nextK<k)emit();                    // hold the previous picture for any skipped slots
+          drawFit(ctx,v,v.videoWidth,v.videoHeight,W,H,fit);
+          emit();
+          const p=Math.min(1,g/total);mgBar(p);
+          $('mgStatus').textContent='Merging clip '+(i+1)+' of '+clips.length+'… '+Math.round(100*p)+'%. Keep this tab open.';
+          if(venc.encodeQueueSize>6){v.pause();while(venc.encodeQueueSize>2)await sleep(5);if(!v.ended)await v.play()}
+        };
+        const loop=(now,meta)=>{chain=chain.then(()=>handle(meta)).catch(rej);if(!v.ended)v.requestVideoFrameCallback(loop)};
+        v.onended=async()=>{await sleep(80);await chain;res()};
+        v.requestVideoFrameCallback(loop);
+        v.play().catch(rej);
+      });
+      g0+=clips[i].dur;
+    }
+    const lastK=Math.round(total*FPS);
+    while(nextK<lastK)emit();                      // hold the last picture to the exact end
+    await venc.flush();await aenc.flush();
+    if(encErr)throw encErr;
+    muxer.finalize();
+    const url=URL.createObjectURL(new Blob([target.buffer],{type:'video/mp4'}));
+    const pv=document.createElement('video');pv.src=url;pv.controls=true;pv.playsInline=true;
+    $('mgOut').innerHTML='';$('mgOut').appendChild(pv);
+    $('mgDl').href=url;$('mgDl').download='merged.mp4';
+    $('mgNote').textContent='Saved as MP4 with exact timing for sound and picture.'+(vc.mux==='vp9'||acfg.mux==='opus'?' This browser used a newer codec, so very old players may not open it.':'');
+    $('mgResult').hidden=false;mgBar(1);$('mgStatus').textContent='Done.';
+    $('mgResult').scrollIntoView({behavior:'smooth'});
+  }catch(err){
+    $('mgStatus').textContent='Something went wrong: '+(err&&err.message||err);
+  }
+  try{venc&&venc.state!=='closed'&&venc.close()}catch(_){}
+  try{aenc&&aenc.state!=='closed'&&aenc.close()}catch(_){}
+  mgBusy=false;mgRender();
+  return true;
+}
+$('mgGo').onclick=async()=>{
+  if(mgBusy||clips.length<2)return;
+  if(!(await exactMerge()))await legacyMerge();
 };
