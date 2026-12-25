@@ -79,3 +79,15 @@ footer{border-top:1px solid var(--line);margin-top:36px;padding:22px 0 40px;colo
 .wmgrid input[type=text],.wmgrid select{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
 .wmgrid input[type=color]{width:100%;height:38px;padding:2px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
 .wmgrid input[type=range]{width:100%;accent-color:var(--acc)}
+.modes{display:inline-flex;gap:4px;padding:4px;border:1px solid var(--line);border-radius:12px;background:var(--surface);margin:0 0 16px}
+.mode{font:inherit;font-weight:600;font-size:.95rem;padding:8px 16px;border:0;border-radius:9px;background:transparent;color:var(--mute);cursor:pointer}
+.mode.on{background:var(--acc);color:var(--accfg)}
+.drop.small{padding:28px 16px}
+.clips{list-style:none;margin:0;padding:0 14px}
+.clip{display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;margin-bottom:8px;background:var(--bg)}
+.clip .n{width:26px;height:26px;border-radius:50%;background:var(--soft);color:var(--acc);display:grid;place-items:center;font-weight:700;font-size:.85rem;flex:none}
+.clip .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.clip .du{color:var(--mute);font-size:.85rem;white-space:nowrap}
+.clip button{font:inherit;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:8px;padding:4px 10px;cursor:pointer}
+.clip button:disabled{opacity:.35;cursor:default}
+@media(max-width:700px){.clip .du{display:none}}

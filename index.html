@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Clearmark: remove or add watermarks on images and videos</title>
+<title>Clearmark: remove or add watermarks, merge video clips</title>
 <meta name="description" content="Free tool to remove watermarks from, or add your own watermark to, images and videos. Runs entirely in your browser, so your files never leave your device.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
@@ -20,9 +20,12 @@
 <main class="wrap">
   <section class="hero">
     <h1>Remove or add watermarks on images and videos</h1>
-    <p>Upload a file, draw a box around a logo to remove it, or add your own text or logo, then download the result. Free, with no sign-up and no upload to any server.</p>
+    <p>Upload a file, draw a box around a logo to remove it, or add your own text or logo, then download the result. You can also merge several clips into one video. Free, with no sign-up and no upload to any server.</p>
   </section>
 
+  <div class="modes" role="tablist" aria-label="Tool"><button class="mode on" id="modeEdit" role="tab">Edit a file</button><button class="mode" id="modeMerge" role="tab">Merge clips</button></div>
+
+  <div id="editMode">
   <ol class="steps" aria-label="Progress">
     <li class="step on"><b>1</b>Add a file</li>
     <li class="step"><b>2</b>Edit</li>
@@ -94,6 +97,35 @@
     </section>
   </div>
 
+  </div>
+
+  <div id="mergeMode" hidden>
+    <div class="panel">
+      <div class="bar-top"><div class="meta"><b>Merge clips into one video</b><span>Clips play in the order shown below. Use the arrows to reorder them.</span></div></div>
+      <label class="drop small" id="mgDrop">
+        <input class="vh" id="mgFile" type="file" accept="video/*" multiple>
+        <strong>Add video clips</strong>
+        <span>Drop several files here, or click to choose. You can add more at any time.</span>
+      </label>
+      <ul class="clips" id="mgList"></ul>
+      <div class="wmgrid">
+        <label>Output size<select id="mgSize"><option value="first">Same as the first clip</option><option value="1080p">1920 × 1080 (landscape)</option><option value="720p">1280 × 720 (landscape)</option><option value="vert">1080 × 1920 (vertical, for Shorts or Reels)</option></select></label>
+        <label>When a clip’s shape differs<select id="mgFit"><option value="fit">Fit inside, with black bars</option><option value="fill">Fill the frame and crop the edges</option></select></label>
+      </div>
+      <div class="tools">
+        <button class="btn" id="mgGo" disabled>Merge clips</button>
+        <button class="btn sec" id="mgClear">Remove all</button>
+        <span class="sp"></span><span id="mgTotal" style="color:var(--mute);font-size:.92rem"></span>
+      </div>
+      <div class="prog" id="mgProg" hidden><div></div></div>
+      <p class="note" id="mgStatus">Add at least two clips. Merging runs in real time, so ten minutes of clips takes about ten minutes. Keep this tab open and visible.</p>
+      <div id="mgResult" hidden>
+        <div class="bar-top"><div class="meta"><b>Your merged video is ready</b><span id="mgNote"></span></div><a class="btn" id="mgDl" download>Download</a></div>
+        <div class="out" id="mgOut"></div>
+      </div>
+    </div>
+  </div>
+
   <div class="cols">
     <div><h3>Private by design</h3><p>Everything happens inside your browser tab. Your files are never uploaded or stored.</p></div>
     <div><h3>Built for static logos</h3><p>Works best on watermarks that stay in one place, over fairly plain or smooth backgrounds.</p></div>
@@ -106,6 +138,7 @@
 <script src="js/inpaint.js"></script>
 <script src="js/app.js"></script>
 <script src="js/watermark.js"></script>
+<script src="js/merge.js"></script>
 <script src="js/processors.js"></script>
 </body>
 </html>
