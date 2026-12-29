@@ -1,5 +1,6 @@
 // Merge clips: plays each video in order, draws it to one canvas and records everything as a single file.
-let clips=[],mgBusy=false;
+let clips=[],mgBusy=false,mgStash=null,mgLastBlob=null;
+const cutSupported=!!(window.VideoEncoder&&window.AudioEncoder&&window.VideoFrame&&window.AudioData&&window.OfflineAudioContext&&('requestVideoFrameCallback' in HTMLVideoElement.prototype));
 const fmtT=s=>{s=Math.round(s);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 
@@ -14,7 +15,7 @@ function clipMeta(f){
   return new Promise(res=>{
     const v=document.createElement('video'),url=URL.createObjectURL(f);
     v.preload='metadata';v.muted=true;v.src=url;
-    v.onloadedmetadata=()=>res({file:f,url,dur:v.duration,w:v.videoWidth,h:v.videoHeight});
+    v.onloadedmetadata=()=>res({file:f,url,dur:v.duration,w:v.videoWidth,h:v.videoHeight,cuts:[],ds:'',de:'',open:false,skip:true,pv:null});
     v.onerror=()=>{$('mgStatus').textContent='“'+f.name+'” can’t be read by this browser, so it was skipped. Try an MP4 (H.264) or WebM file.';res(null)};
   });
 }
@@ -24,6 +25,66 @@ async function mgAdd(files){
   (await Promise.all(list.map(clipMeta))).filter(Boolean).forEach(c=>clips.push(c));
   mgRender();
 }
+// ----- cutting helpers -----
+const fmtP=s=>{s=Math.max(0,s);const m=Math.floor(s/60);return m+':'+(s%60).toFixed(1).padStart(4,'0')};
+function parseT(str){
+  const p=String(str).trim().split(':').map(Number);
+  if(!p.length||p.length>3||p.some(x=>!isFinite(x)||x<0))return null;
+  return p.reduce((a,x)=>a*60+x,0);
+}
+function normCuts(c){ // clamp, sort and merge overlapping cuts
+  const a=c.cuts.map(([s,e])=>[Math.max(0,s),Math.min(c.dur,e)]).filter(([s,e])=>e-s>=0.05).sort((x,y)=>x[0]-y[0]);
+  const out=[];
+  for(const r of a){const l=out[out.length-1];if(l&&r[0]<=l[1])l[1]=Math.max(l[1],r[1]);else out.push([r[0],r[1]])}
+  return out;
+}
+const kept=c=>c.dur-normCuts(c).reduce((a,[s,e])=>a+e-s,0);
+const hasCuts=()=>clips.some(c=>c.cuts.length>0);
+const canGo=()=>clips.length>=2||(clips.length===1&&hasCuts());
+
+function skipLoop(c){
+  const tick=()=>{
+    const pv=c.pv;if(!pv||pv.paused||pv.ended||!c.skip)return;
+    const cut=normCuts(c).find(([s,e])=>pv.currentTime>=s&&pv.currentTime<e-0.02);
+    if(cut)pv.currentTime=cut[1];
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+function cutPanel(c,i){
+  const d=document.createElement('div');d.className='cutp';
+  if(!c.pv){
+    const pv=document.createElement('video');
+    pv.controls=true;pv.playsInline=true;pv.preload='metadata';pv.src=c.url+'#t=0.1';
+    pv.onplay=()=>skipLoop(c);
+    pv.ontimeupdate=()=>{if(c.ph)c.ph.style.left=(100*pv.currentTime/c.dur)+'%'};
+    c.pv=pv;
+  }
+  d.appendChild(c.pv);
+  const tl=document.createElement('div');tl.className='tl';tl.title='Click to jump';
+  normCuts(c).forEach(([s,e])=>{const b=document.createElement('i');b.style.left=(100*s/c.dur)+'%';b.style.width=(100*(e-s)/c.dur)+'%';tl.appendChild(b)});
+  const ph=document.createElement('b');ph.className='ph';ph.style.left=(100*c.pv.currentTime/c.dur)+'%';tl.appendChild(ph);c.ph=ph;
+  tl.onclick=e=>{const r=tl.getBoundingClientRect();c.pv.currentTime=c.dur*(e.clientX-r.left)/r.width};
+  d.appendChild(tl);
+  const row=document.createElement('div');row.className='cutrow';
+  row.innerHTML='<button data-act="setS" data-i="'+i+'">Set start here</button><input data-f="ds" data-i="'+i+'" placeholder="start, e.g. 0:05.5" aria-label="Cut start">'+
+    '<button data-act="setE" data-i="'+i+'">Set end here</button><input data-f="de" data-i="'+i+'" placeholder="end, e.g. 0:09" aria-label="Cut end">'+
+    '<button class="go" data-act="addcut" data-i="'+i+'">Cut out this part</button>';
+  row.querySelector('[data-f=ds]').value=c.ds;row.querySelector('[data-f=de]').value=c.de;
+  d.appendChild(row);
+  const sk=document.createElement('label');sk.className='skip';
+  sk.innerHTML='<input type="checkbox" data-skip="1" data-i="'+i+'"> Skip the cut parts while previewing';
+  sk.firstChild.checked=c.skip;d.appendChild(sk);
+  const ul=document.createElement('ul');ul.className='cuts';
+  normCuts(c).forEach(([s,e],j)=>{
+    const li=document.createElement('li');
+    const t=document.createElement('span');t.textContent='Removed '+fmtP(s)+' to '+fmtP(e)+' ('+(e-s).toFixed(1)+' s)';
+    const b=document.createElement('button');b.textContent='Put back';b.dataset.act='delcut';b.dataset.i=i;b.dataset.j=j;
+    li.append(t,b);ul.appendChild(li);
+  });
+  d.appendChild(ul);
+  return d;
+}
 function mgRender(){
   const ul=$('mgList');ul.innerHTML='';
   clips.forEach((c,i)=>{
@@ -31,27 +92,47 @@ function mgRender(){
     const mk=(t,a,dis,label)=>{const b=document.createElement('button');b.textContent=t;b.dataset.act=a;b.dataset.i=i;b.disabled=dis;b.setAttribute('aria-label',label);return b};
     const n=document.createElement('span');n.className='n';n.textContent=i+1;
     const nm=document.createElement('span');nm.className='nm';nm.textContent=c.file.name;
-    const du=document.createElement('span');du.className='du';du.textContent=fmtT(c.dur)+' · '+c.w+'×'+c.h;
-    li.append(n,nm,du,mk('↑','up',i===0,'Move up'),mk('↓','down',i===clips.length-1,'Move down'),mk('✕','del',false,'Remove'));
+    const du=document.createElement('span');du.className='du';
+    const nc=normCuts(c).length;
+    du.textContent=fmtT(c.dur)+' · '+c.w+'×'+c.h+(nc?' · '+nc+(nc>1?' cuts':' cut')+', '+fmtP(kept(c))+' kept':'');
+    const solo=clips.length===1;
+    li.append(n,nm,du);
+    if(solo)li.append(mk(c.open?'Close':'Cut parts','open',false,'Cut parts out of this video'));
+    li.append(mk('↑','up',i===0,'Move up'),mk('↓','down',i===clips.length-1,'Move down'),mk('✕','del',false,'Remove'));
+    if(c.open&&solo)li.appendChild(cutPanel(c,i));
     ul.appendChild(li);
   });
-  const total=clips.reduce((a,c)=>a+c.dur,0);
-  $('mgTotal').textContent=clips.length?clips.length+(clips.length>1?' clips':' clip')+' · '+fmtT(total)+' in total':'';
-  $('mgGo').disabled=mgBusy||clips.length<2;
+  const total=clips.reduce((a,c)=>a+kept(c),0);
+  $('mgTotal').textContent=clips.length?clips.length+(clips.length>1?' clips':' clip')+' · '+fmtT(total)+' in the final video':'';
+  $('mgGo').disabled=mgBusy||!canGo();
 }
 $('mgList').onclick=e=>{
-  const b=e.target.closest('button');if(!b||mgBusy)return;
-  const i=+b.dataset.i,a=b.dataset.act;
-  if(a==='del')clips.splice(i,1);
-  else{const j=a==='up'?i-1:i+1;[clips[i],clips[j]]=[clips[j],clips[i]]}
+  const b=e.target.closest('button');if(!b||mgBusy||!b.dataset.act)return;
+  const i=+b.dataset.i,a=b.dataset.act,c=clips[i];
+  if(a==='del'){if(c.pv)c.pv.pause();clips.splice(i,1)}
+  else if(a==='up'||a==='down'){const j=a==='up'?i-1:i+1;[clips[i],clips[j]]=[clips[j],clips[i]]}
+  else if(a==='open'){c.open=!c.open;if(!c.open&&c.pv)c.pv.pause()}
+  else if(a==='setS'){c.ds=fmtP(c.pv.currentTime)}
+  else if(a==='setE'){c.de=fmtP(c.pv.currentTime)}
+  else if(a==='delcut'){const nc=normCuts(c);nc.splice(+b.dataset.j,1);c.cuts=nc}
+  else if(a==='addcut'){
+    const s0=parseT(c.ds),e0=parseT(c.de);
+    if(s0===null||e0===null||e0-s0<0.05){$('mgStatus').textContent='Enter a start and an end for the part to remove. The end must be after the start. Times look like 5.5, 0:05.5 or 1:02.';return}
+    c.cuts=normCuts({dur:c.dur,cuts:[...c.cuts,[s0,Math.min(e0,c.dur)]]});c.ds='';c.de='';$('mgStatus').textContent='';
+  }
   mgRender();
 };
+$('mgList').addEventListener('input',e=>{
+  const t=e.target,c=clips[+t.dataset.i];if(!c)return;
+  if(t.dataset.f)c[t.dataset.f]=t.value;
+  else if(t.dataset.skip)c.skip=t.checked;
+});
 $('mgFile').onchange=e=>{mgAdd(e.target.files);e.target.value=''};
 const mgdz=$('mgDrop');
 ['dragenter','dragover'].forEach(t=>mgdz.addEventListener(t,e=>{e.preventDefault();mgdz.classList.add('over')}));
 ['dragleave','drop'].forEach(t=>mgdz.addEventListener(t,e=>{e.preventDefault();mgdz.classList.remove('over')}));
 mgdz.addEventListener('drop',e=>mgAdd(e.dataTransfer.files));
-$('mgClear').onclick=()=>{if(mgBusy)return;clips=[];$('mgResult').hidden=true;$('mgStatus').textContent='';mgRender()};
+$('mgClear').onclick=()=>{if(mgBusy)return;clips=[];mgStash=null;$('mgBack').hidden=true;$('mgResult').hidden=true;$('mgStatus').textContent='';mgRender()};
 
 function outSize(){
   const m=$('mgSize').value;
@@ -121,12 +202,12 @@ async function legacyMerge(){
       done+=clips[i].dur;
     }
     await sleep(250+adelay*1000);rec.stop();await finished;
-    const type=mime.split(';')[0],isMp4=type==='video/mp4',url=URL.createObjectURL(new Blob(chunks,{type}));
+    const type=mime.split(';')[0],isMp4=type==='video/mp4';mgLastBlob=new Blob(chunks,{type});const url=URL.createObjectURL(mgLastBlob);
     const pv=document.createElement('video');pv.src=url;pv.controls=true;pv.playsInline=true;
     $('mgOut').innerHTML='';$('mgOut').appendChild(pv);
     $('mgDl').href=url;$('mgDl').download='merged.'+(isMp4?'mp4':'webm');
     $('mgNote').textContent=isMp4?'Saved as MP4, which works in phone galleries, editors and YouTube.':'Your browser can only save WebM. Convert it to MP4 with HandBrake or FFmpeg for phones and YouTube.';
-    $('mgResult').hidden=false;mgBar(1);$('mgStatus').textContent='Done.';
+    $('mgCut').hidden=!cutSupported;$('mgResult').hidden=false;mgBar(1);$('mgStatus').textContent='Done.';
     $('mgResult').scrollIntoView({behavior:'smooth'});
   }catch(err){
     try{rec&&rec.state!=='inactive'&&rec.stop()}catch(_){}
@@ -158,6 +239,15 @@ async function exactMerge(){
   mgBusy=true;$('mgGo').disabled=true;$('mgResult').hidden=true;
   let venc=null,aenc=null;
   try{
+    // The plan: every part of every clip that is kept, in order. Cut-out parts simply never appear in it.
+    const plan=[];
+    clips.forEach((c,ci)=>{
+      let t=0;const add=(s,e)=>{if(e-s>=0.04)plan.push({ci,s,e,last:e>=c.dur-0.04})};
+      normCuts(c).forEach(([s,e])=>{add(t,s);t=e});add(t,c.dur);
+    });
+    if(!plan.length)throw new Error('everything was cut out, so there is nothing left to save.');
+    const total=plan.reduce((a,q)=>a+q.e-q.s,0);
+
     const target=new Mp4Muxer.ArrayBufferTarget();
     const muxer=new Mp4Muxer.Muxer({target,video:{codec:vc.mux,width:W,height:H},audio:{codec:acfg.mux,sampleRate:SR,numberOfChannels:CH},fastStart:'in-memory'});
     let encErr=null;
@@ -169,14 +259,12 @@ async function exactMerge(){
     const cv=document.createElement('canvas');cv.width=W;cv.height=H;
     const ctx=cv.getContext('2d');ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);
     const dctx=new OfflineAudioContext(CH,1,SR);
-    const total=clips.reduce((a,x)=>a+x.dur,0);
 
-    // ---- sound: each clip contributes exactly its own length, so the sound stays continuous ----
-    let aPos=0; // samples already sent to the audio encoder
+    // ---- sound: each kept part contributes exactly its own length, so the sound stays continuous ----
+    let aPos=0;
     const pushAudio=async(L,R)=>{
-      const CH_SZ=SR; // one second per block
-      for(let i=0;i<L.length;i+=CH_SZ){
-        const n=Math.min(CH_SZ,L.length-i),d=new Float32Array(n*2);
+      for(let i=0;i<L.length;i+=SR){
+        const n=Math.min(SR,L.length-i),d=new Float32Array(n*2);
         d.set(L.subarray(i,i+n),0);d.set(R.subarray(i,i+n),n);
         const ad=new AudioData({format:'f32-planar',sampleRate:SR,numberOfFrames:n,numberOfChannels:2,timestamp:Math.round(aPos*1e6/SR),data:d});
         aenc.encode(ad);ad.close();aPos+=n;
@@ -186,13 +274,14 @@ async function exactMerge(){
     const shift=Math.round(off*SR); // positive: sound later. negative: sound earlier.
     if(shift>0)await pushAudio(new Float32Array(shift),new Float32Array(shift));
     let skip=shift<0?-shift:0;
-    const clipAudio=async(i)=>{
-      const n=Math.round(clips[i].dur*SR),L=new Float32Array(n),R=new Float32Array(n);
-      try{
-        const b=await dctx.decodeAudioData(await clips[i].file.arrayBuffer());
-        const m=Math.min(n,b.length),l=b.getChannelData(0),r=b.numberOfChannels>1?b.getChannelData(1):l;
-        L.set(l.subarray(0,m));R.set(r.subarray(0,m));
-      }catch(e){/* no sound in this clip: keep silence */}
+    let aCi=-1,aL=null,aR=null;
+    const loadAudio=async ci=>{
+      if(aCi===ci)return;aCi=ci;aL=aR=null;
+      try{const b=await dctx.decodeAudioData(await clips[ci].file.arrayBuffer());aL=b.getChannelData(0);aR=b.numberOfChannels>1?b.getChannelData(1):aL}catch(e){/* no sound: stay silent */}
+    };
+    const segAudio=async seg=>{
+      const n=Math.round((seg.e-seg.s)*SR),st=Math.round(seg.s*SR),L=new Float32Array(n),R=new Float32Array(n);
+      if(aL){const m=Math.max(0,Math.min(n,aL.length-st));if(m>0){L.set(aL.subarray(st,st+m));R.set(aR.subarray(st,st+m))}}
       let a=L,c=R;
       if(skip>0){const k=Math.min(skip,n);a=L.subarray(k);c=R.subarray(k);skip-=k}
       if(a.length)await pushAudio(a,c);
@@ -204,51 +293,60 @@ async function exactMerge(){
       const vf=new VideoFrame(cv,{timestamp:Math.round(nextK*1e6/FPS),duration:Math.round(1e6/FPS)});
       venc.encode(vf,{keyFrame:nextK%60===0});vf.close();nextK++;
     };
-    const loadClip=async i=>{
-      const cl=clips[i],v=document.createElement('video');
+    const vids={};
+    const getVid=ci=>vids[ci]||(vids[ci]=(async()=>{
+      const cl=clips[ci],v=document.createElement('video');
       v.muted=true;v.playsInline=true;v.preload='auto';v.src=cl.url;
       await new Promise((res,rej)=>{v.onloadeddata=res;v.onerror=()=>rej(new Error('“'+cl.file.name+'” couldn’t be played.'))});
       return v;
-    };
-    let g0=0,nextV=loadClip(0);
-    for(let i=0;i<clips.length;i++){
-      const v=await nextV;
-      nextV=i+1<clips.length?loadClip(i+1):null;if(nextV)nextV.catch(()=>{});
-      $('mgStatus').textContent='Preparing clip '+(i+1)+' of '+clips.length+'…';
-      await clipAudio(i);
+    })());
+    let g0=0;
+    for(let p=0;p<plan.length;p++){
+      const seg=plan[p];
+      const v=await getVid(seg.ci);
+      const nx=plan.slice(p+1).find(q=>q.ci!==seg.ci);if(nx)getVid(nx.ci).catch(()=>{});
+      $('mgStatus').textContent='Preparing part '+(p+1)+' of '+plan.length+'…';
+      await loadAudio(seg.ci);await segAudio(seg);
+      if(Math.abs(v.currentTime-seg.s)>0.001)await new Promise(r=>{v.onseeked=()=>{v.onseeked=null;r()};v.currentTime=seg.s});
       await new Promise((res,rej)=>{
-        let chain=Promise.resolve();
+        let chain=Promise.resolve(),over=false;
+        const end=()=>{if(over)return;over=true;v.pause();v.onended=null;sleep(40).then(()=>chain).then(()=>res())};
         const handle=async meta=>{
+          if(over)return;
           if(encErr)throw encErr;
-          const g=g0+meta.mediaTime;let k=Math.round(g*FPS);
+          const mt=meta.mediaTime;
+          if(mt<seg.s-0.002)return;
+          if(!seg.last&&mt>=seg.e-0.001){end();return}   // reached the start of a cut: stop this part
+          const g=g0+(mt-seg.s);let k=Math.round(g*FPS);
           if(first)k=0;
-          if(k<nextK)return;                       // extra frame for this slot: drop it
+          if(k<nextK)return;                              // extra frame for this slot: drop it
           if(first){first=false;nextK=k}
-          while(nextK<k)emit();                    // hold the previous picture for any skipped slots
+          while(nextK<k)emit();                           // hold the previous picture for any skipped slots
           drawFit(ctx,v,v.videoWidth,v.videoHeight,W,H,fit);
           emit();
-          const p=Math.min(1,g/total);mgBar(p);
-          $('mgStatus').textContent='Merging clip '+(i+1)+' of '+clips.length+'… '+Math.round(100*p)+'%. Keep this tab open.';
-          if(venc.encodeQueueSize>6){v.pause();while(venc.encodeQueueSize>2)await sleep(5);if(!v.ended)await v.play()}
+          const pr=Math.min(1,g/total);mgBar(pr);
+          $('mgStatus').textContent='Creating video… part '+(p+1)+' of '+plan.length+', '+Math.round(100*pr)+'%. Keep this tab open.';
+          if(venc.encodeQueueSize>6){v.pause();while(venc.encodeQueueSize>2)await sleep(5);if(!v.ended&&!over)await v.play()}
         };
-        const loop=(now,meta)=>{chain=chain.then(()=>handle(meta)).catch(rej);if(!v.ended)v.requestVideoFrameCallback(loop)};
-        v.onended=async()=>{await sleep(80);await chain;res()};
+        const loop=(now,meta)=>{if(over)return;chain=chain.then(()=>handle(meta)).catch(rej);v.requestVideoFrameCallback(loop)};
+        v.onended=()=>end();
         v.requestVideoFrameCallback(loop);
         v.play().catch(rej);
       });
-      g0+=clips[i].dur;
+      g0+=seg.e-seg.s;
+      if(!plan.slice(p+1).some(q=>q.ci===seg.ci)){v.removeAttribute('src');v.load();delete vids[seg.ci]}
     }
     const lastK=Math.round(total*FPS);
-    while(nextK<lastK)emit();                      // hold the last picture to the exact end
+    while(nextK<lastK)emit();                             // hold the last picture to the exact end
     await venc.flush();await aenc.flush();
     if(encErr)throw encErr;
     muxer.finalize();
-    const url=URL.createObjectURL(new Blob([target.buffer],{type:'video/mp4'}));
+    mgLastBlob=new Blob([target.buffer],{type:'video/mp4'});const url=URL.createObjectURL(mgLastBlob);
     const pv=document.createElement('video');pv.src=url;pv.controls=true;pv.playsInline=true;
     $('mgOut').innerHTML='';$('mgOut').appendChild(pv);
     $('mgDl').href=url;$('mgDl').download='merged.mp4';
     $('mgNote').textContent='Saved as MP4 with exact timing for sound and picture.'+(vc.mux==='vp9'||acfg.mux==='opus'?' This browser used a newer codec, so very old players may not open it.':'');
-    $('mgResult').hidden=false;mgBar(1);$('mgStatus').textContent='Done.';
+    $('mgCut').hidden=!cutSupported;$('mgResult').hidden=false;mgBar(1);$('mgStatus').textContent='Done.';
     $('mgResult').scrollIntoView({behavior:'smooth'});
   }catch(err){
     $('mgStatus').textContent='Something went wrong: '+(err&&err.message||err);
@@ -259,6 +357,28 @@ async function exactMerge(){
   return true;
 }
 $('mgGo').onclick=async()=>{
-  if(mgBusy||clips.length<2)return;
-  if(!(await exactMerge()))await legacyMerge();
+  if(mgBusy||!canGo())return;
+  if(await exactMerge())return;
+  if(hasCuts()){$('mgStatus').textContent='Cutting parts out needs desktop Chrome or Edge. Remove the cuts to merge in this browser.';return}
+  await legacyMerge();
+};
+
+// ----- cut parts out of the finished video -----
+$('mgCut').onclick=async()=>{
+  if(mgBusy||!mgLastBlob)return;
+  const f=new File([mgLastBlob],'merged.'+(mgLastBlob.type==='video/mp4'?'mp4':'webm'),{type:mgLastBlob.type});
+  const c=await clipMeta(f);if(!c)return;
+  if(!mgStash)mgStash=clips;          // keep the original clips so you can go back to them
+  c.open=true;clips=[c];
+  $('mgSize').value='first';$('mgFit').value='fit';$('mgOff').value=0;
+  $('mgResult').hidden=true;$('mgBack').hidden=false;$('mgProg').hidden=true;
+  mgRender();
+  $('mgStatus').textContent='Your merged video is loaded below. Cut out the parts you don’t want, then click Create video. The original clips are kept, and “Back to my clips” returns to them.';
+  $('mgList').scrollIntoView({behavior:'smooth'});
+};
+$('mgBack').onclick=()=>{
+  if(mgBusy||!mgStash)return;
+  clips=mgStash;mgStash=null;
+  $('mgBack').hidden=true;$('mgResult').hidden=true;$('mgStatus').textContent='';
+  mgRender();
 };

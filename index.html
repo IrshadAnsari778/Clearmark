@@ -101,7 +101,7 @@
 
   <div id="mergeMode" hidden>
     <div class="panel">
-      <div class="bar-top"><div class="meta"><b>Merge clips into one video</b><span>Clips play in the order shown below. Use the arrows to reorder them.</span></div></div>
+      <div class="bar-top"><div class="meta"><b>Merge and cut clips</b><span>Clips play in the order shown. Use the arrows to reorder them. Once the video is created you can cut parts out of it.</span></div></div>
       <label class="drop small" id="mgDrop">
         <input class="vh" id="mgFile" type="file" accept="video/*" multiple>
         <strong>Add video clips</strong>
@@ -114,14 +114,15 @@
         <label>Audio sync in ms (use a negative number if the sound is late, a positive one if it is early)<input type="number" id="mgOff" value="0" step="50" min="-2000" max="2000"></label>
       </div>
       <div class="tools">
-        <button class="btn" id="mgGo" disabled>Merge clips</button>
+        <button class="btn" id="mgGo" disabled>Create video</button>
         <button class="btn sec" id="mgClear">Remove all</button>
+        <button class="btn sec" id="mgBack" hidden>Back to my clips</button>
         <span class="sp"></span><span id="mgTotal" style="color:var(--mute);font-size:.92rem"></span>
       </div>
       <div class="prog" id="mgProg" hidden><div></div></div>
-      <p class="note" id="mgStatus">Add at least two clips. Merging runs in real time, so ten minutes of clips takes about ten minutes. Keep this tab open and visible.</p>
+      <p class="note" id="mgStatus">Add at least two clips. Creating the video runs in real time, so ten minutes of clips takes about ten minutes. Keep this tab open and visible.</p>
       <div id="mgResult" hidden>
-        <div class="bar-top"><div class="meta"><b>Your merged video is ready</b><span id="mgNote"></span></div><a class="btn" id="mgDl" download>Download</a></div>
+        <div class="bar-top"><div class="meta"><b>Your merged video is ready</b><span id="mgNote"></span></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sec" id="mgCut" hidden>Cut parts from this video</button><a class="btn" id="mgDl" download>Download</a></div></div>
         <div class="out" id="mgOut"></div>
       </div>
     </div>
