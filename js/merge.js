@@ -15,7 +15,7 @@ function clipMeta(f){
   return new Promise(res=>{
     const v=document.createElement('video'),url=URL.createObjectURL(f);
     v.preload='metadata';v.muted=true;v.src=url;
-    v.onloadedmetadata=()=>res({file:f,url,dur:v.duration,w:v.videoWidth,h:v.videoHeight,cuts:[],ds:'',de:'',open:false,skip:true,pv:null});
+    v.onloadedmetadata=()=>res({file:f,url,dur:v.duration,w:v.videoWidth,h:v.videoHeight,cuts:[],skip:true,pv:null,ed:null});
     v.onerror=()=>{$('mgStatus').textContent='“'+f.name+'” can’t be read by this browser, so it was skipped. Try an MP4 (H.264) or WebM file.';res(null)};
   });
 }
@@ -44,46 +44,110 @@ const canGo=()=>clips.length>=2||(clips.length===1&&hasCuts());
 
 function skipLoop(c){
   const tick=()=>{
-    const pv=c.pv;if(!pv||pv.paused||pv.ended||!c.skip)return;
-    const cut=normCuts(c).find(([s,e])=>pv.currentTime>=s&&pv.currentTime<e-0.02);
-    if(cut)pv.currentTime=cut[1];
+    const pv=c.pv;if(!pv||pv.paused||pv.ended)return;
+    const t=pv.currentTime;
+    if(c.stopAt!=null&&t>=c.stopAt){pv.pause();c.stopAt=null;return}
+    if(c.skip&&c.stopAt==null){const cut=normCuts(c).find(([s,e])=>t>=s&&t<e-0.02);if(cut)pv.currentTime=cut[1]}
     requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
 }
-function cutPanel(c,i){
-  const d=document.createElement('div');d.className='cutp';
-  if(!c.pv){
-    const pv=document.createElement('video');
-    pv.controls=true;pv.playsInline=true;pv.preload='metadata';pv.src=c.url+'#t=0.1';
-    pv.onplay=()=>skipLoop(c);
-    pv.ontimeupdate=()=>{if(c.ph)c.ph.style.left=(100*pv.currentTime/c.dur)+'%'};
-    c.pv=pv;
+
+// ----- the cut editor (shown when there is one video: your merged video, or a single clip) -----
+function buildEditor(c){
+  c.sel={s:null,e:null};c.stopAt=null;
+  const root=document.createElement('div');root.className='ed';
+  root.innerHTML=
+   '<ol class="how">'+
+   '<li><b>1</b><span>Play the video, or click on the bar below it, to find the part you want to remove.</span></li>'+
+   '<li><b>2</b><span>Click <em>Start here</em> where that part begins and <em>End here</em> where it ends. You can also drag the orange handles.</span></li>'+
+   '<li><b>3</b><span>Click <em>Cut out this part</em>. Repeat for any other parts you want to remove.</span></li></ol>'+
+   '<div class="vwrap"></div>'+
+   '<div class="nudge"><button data-n="-1">−1 s</button><button data-n="-0.1">−0.1 s</button><button data-n="0.1">+0.1 s</button><button data-n="1">+1 s</button></div>'+
+   '<div class="tlw"><div class="tl2"><div class="cutsl"></div><div class="sel" hidden></div><i class="mk" hidden></i><i class="h hs" hidden></i><i class="h he" hidden></i><b class="ph"></b></div>'+
+   '<div class="tlab"><span>0:00.0</span><span class="now"></span><span class="tot"></span></div>'+
+   '<div class="legend"><span><i class="k a"></i>Part you are selecting</span><span><i class="k r"></i>Already removed</span><span><i class="k p"></i>Where the video is now</span></div></div>'+
+   '<div class="marks"><div class="mb"><button class="btn sec bS">Start here</button><input class="iS" placeholder="0:00.0" aria-label="Start of the part to remove"></div>'+
+   '<div class="mb"><button class="btn sec bE">End here</button><input class="iE" placeholder="0:00.0" aria-label="End of the part to remove"></div>'+
+   '<button class="btn sec bP">Preview this part</button></div>'+
+   '<button class="btn cgo" disabled>Cut out this part</button>'+
+   '<p class="msg" role="status"></p>'+
+   '<label class="skip"><input type="checkbox" class="ck" checked> Skip removed parts while previewing</label>'+
+   '<h4>Parts you are removing</h4><ul class="cuts"></ul><p class="sum"></p>';
+  const q=x=>root.querySelector(x),sel=c.sel;
+  const pct=t=>(100*t/c.dur)+'%',clamp=t=>Math.min(c.dur,Math.max(0,t));
+  const pv=document.createElement('video');
+  pv.controls=true;pv.playsInline=true;pv.preload='metadata';pv.className='edv';pv.src=c.url+'#t=0.1';
+  pv.onplay=()=>skipLoop(c);pv.ontimeupdate=()=>update();pv.onseeked=()=>update();
+  c.pv=pv;q('.vwrap').appendChild(pv);
+
+  function update(){
+    const cutsl=q('.cutsl');cutsl.innerHTML='';
+    normCuts(c).forEach(([s,e])=>{const b=document.createElement('i');b.style.left=pct(s);b.style.width=(100*(e-s)/c.dur)+'%';cutsl.appendChild(b)});
+    const hasS=sel.s!=null,hasE=sel.e!=null;
+    const mk=q('.mk'),sl=q('.sel'),hs=q('.hs'),he=q('.he');
+    mk.hidden=!(hasS&&!hasE);if(hasS)mk.style.left=pct(sel.s);
+    sl.hidden=!(hasS&&hasE);if(hasS&&hasE){sl.style.left=pct(sel.s);sl.style.width=(100*(sel.e-sel.s)/c.dur)+'%'}
+    hs.hidden=!(hasS&&hasE);he.hidden=!(hasS&&hasE);if(hasS)hs.style.left=pct(sel.s);if(hasE)he.style.left=pct(sel.e);
+    q('.ph').style.left=pct(pv.currentTime||0);
+    q('.now').textContent='Now: '+fmtP(pv.currentTime||0);q('.tot').textContent=fmtP(c.dur);
+    if(document.activeElement!==q('.iS'))q('.iS').value=hasS?fmtP(sel.s):'';
+    if(document.activeElement!==q('.iE'))q('.iE').value=hasE?fmtP(sel.e):'';
+    const ok=hasS&&hasE&&sel.e-sel.s>=0.05;
+    const go=q('.cgo');go.disabled=!ok;go.textContent=ok?'Cut out this part ('+fmtP(sel.s)+' to '+fmtP(sel.e)+')':'Cut out this part';
+    q('.bP').disabled=!ok;
+    const ul=q('.cuts');ul.innerHTML='';const nc=normCuts(c);
+    if(!nc.length){const li=document.createElement('li');li.className='none';li.textContent='Nothing removed yet.';ul.appendChild(li)}
+    nc.forEach(([s,e],j)=>{
+      const li=document.createElement('li');
+      const t=document.createElement('span');t.textContent=fmtP(s)+' to '+fmtP(e)+' ('+(e-s).toFixed(1)+' s)';
+      const g=document.createElement('button');g.textContent='Go to it';g.dataset.act='jump';g.dataset.j=j;
+      const b=document.createElement('button');b.textContent='Put back';b.dataset.act='back';b.dataset.j=j;
+      const w=document.createElement('span');w.className='bt';w.append(g,b);li.append(t,w);ul.appendChild(li);
+    });
+    const removed=nc.reduce((a,[s,e])=>a+e-s,0);
+    q('.sum').textContent=nc.length?'Final video: '+fmtP(c.dur-removed)+' long ('+fmtP(removed)+' removed from '+fmtP(c.dur)+').':'Final video: '+fmtP(c.dur)+'. Mark a start and an end above to remove a part.';
   }
-  d.appendChild(c.pv);
-  const tl=document.createElement('div');tl.className='tl';tl.title='Click to jump';
-  normCuts(c).forEach(([s,e])=>{const b=document.createElement('i');b.style.left=(100*s/c.dur)+'%';b.style.width=(100*(e-s)/c.dur)+'%';tl.appendChild(b)});
-  const ph=document.createElement('b');ph.className='ph';ph.style.left=(100*c.pv.currentTime/c.dur)+'%';tl.appendChild(ph);c.ph=ph;
-  tl.onclick=e=>{const r=tl.getBoundingClientRect();c.pv.currentTime=c.dur*(e.clientX-r.left)/r.width};
-  d.appendChild(tl);
-  const row=document.createElement('div');row.className='cutrow';
-  row.innerHTML='<button data-act="setS" data-i="'+i+'">Set start here</button><input data-f="ds" data-i="'+i+'" placeholder="start, e.g. 0:05.5" aria-label="Cut start">'+
-    '<button data-act="setE" data-i="'+i+'">Set end here</button><input data-f="de" data-i="'+i+'" placeholder="end, e.g. 0:09" aria-label="Cut end">'+
-    '<button class="go" data-act="addcut" data-i="'+i+'">Cut out this part</button>';
-  row.querySelector('[data-f=ds]').value=c.ds;row.querySelector('[data-f=de]').value=c.de;
-  d.appendChild(row);
-  const sk=document.createElement('label');sk.className='skip';
-  sk.innerHTML='<input type="checkbox" data-skip="1" data-i="'+i+'"> Skip the cut parts while previewing';
-  sk.firstChild.checked=c.skip;d.appendChild(sk);
-  const ul=document.createElement('ul');ul.className='cuts';
-  normCuts(c).forEach(([s,e],j)=>{
-    const li=document.createElement('li');
-    const t=document.createElement('span');t.textContent='Removed '+fmtP(s)+' to '+fmtP(e)+' ('+(e-s).toFixed(1)+' s)';
-    const b=document.createElement('button');b.textContent='Put back';b.dataset.act='delcut';b.dataset.i=i;b.dataset.j=j;
-    li.append(t,b);ul.appendChild(li);
-  });
-  d.appendChild(ul);
-  return d;
+  const msg=t=>{q('.msg').textContent=t};
+  const tl=q('.tl2');let drag=null;
+  const tAt=e=>{const r=tl.getBoundingClientRect();return clamp(c.dur*(e.clientX-r.left)/r.width)};
+  tl.onpointerdown=e=>{
+    drag=e.target.classList.contains('hs')?'hs':e.target.classList.contains('he')?'he':'seek';
+    tl.setPointerCapture(e.pointerId);
+    if(drag==='seek')pv.currentTime=tAt(e);
+  };
+  tl.onpointermove=e=>{
+    if(!drag)return;const t=tAt(e);
+    if(drag==='seek')pv.currentTime=t;
+    else if(drag==='hs')sel.s=Math.min(t,sel.e-0.05);
+    else sel.e=Math.max(t,sel.s+0.05);
+    update();
+  };
+  tl.onpointerup=()=>{drag=null};
+  q('.bS').onclick=()=>{sel.s=pv.currentTime;if(sel.e!=null&&sel.e<=sel.s+0.05)sel.e=null;msg(sel.e==null?'Start marked. Now play or drag forward to where the part ends, then click “End here”.':'');update()};
+  q('.bE').onclick=()=>{
+    const t=pv.currentTime;
+    if(sel.s==null){msg('Click “Start here” first, where the part begins.');return}
+    if(t<=sel.s+0.05){msg('The end has to come after the start. Move the video forward first.');return}
+    sel.e=t;msg('Selected. Click “Cut out this part” to remove it, or drag the orange handles to adjust.');update();
+  };
+  const readT=(inp,key)=>{const v=parseT(inp.value);if(v!==null){sel[key]=clamp(v)}update()};
+  q('.iS').onchange=e=>readT(e.target,'s');q('.iE').onchange=e=>readT(e.target,'e');
+  q('.bP').onclick=()=>{c.stopAt=sel.e;pv.currentTime=sel.s;pv.play()};
+  q('.cgo').onclick=()=>{
+    if(sel.s==null||sel.e==null||sel.e-sel.s<0.05)return;
+    c.cuts=normCuts({dur:c.dur,cuts:[...c.cuts,[sel.s,sel.e]]});
+    sel.s=sel.e=null;msg('Part removed. You can mark another part, or click “Create video” below to save.');mgRender();
+  };
+  q('.nudge').onclick=e=>{const b=e.target.closest('button');if(b){pv.pause();pv.currentTime=clamp(pv.currentTime+parseFloat(b.dataset.n))}};
+  q('.ck').onchange=e=>{c.skip=e.target.checked};
+  q('.cuts').onclick=e=>{
+    const b=e.target.closest('button');if(!b)return;
+    const nc=normCuts(c),j=+b.dataset.j;
+    if(b.dataset.act==='jump')pv.currentTime=Math.max(0,nc[j][0]-0.5);
+    else{nc.splice(j,1);c.cuts=nc;mgRender()}
+  };
+  return{root,update};
 }
 function mgRender(){
   const ul=$('mgList');ul.innerHTML='';
@@ -94,39 +158,30 @@ function mgRender(){
     const nm=document.createElement('span');nm.className='nm';nm.textContent=c.file.name;
     const du=document.createElement('span');du.className='du';
     const nc=normCuts(c).length;
-    du.textContent=fmtT(c.dur)+' · '+c.w+'×'+c.h+(nc?' · '+nc+(nc>1?' cuts':' cut')+', '+fmtP(kept(c))+' kept':'');
-    const solo=clips.length===1;
-    li.append(n,nm,du);
-    if(solo)li.append(mk(c.open?'Close':'Cut parts','open',false,'Cut parts out of this video'));
-    li.append(mk('↑','up',i===0,'Move up'),mk('↓','down',i===clips.length-1,'Move down'),mk('✕','del',false,'Remove'));
-    if(c.open&&solo)li.appendChild(cutPanel(c,i));
+    du.textContent=fmtT(c.dur)+' · '+c.w+'×'+c.h+(nc?' · '+nc+(nc>1?' parts':' part')+' removed, '+fmtP(kept(c))+' kept':'');
+    li.append(n,nm,du,mk('↑','up',i===0,'Move up'),mk('↓','down',i===clips.length-1,'Move down'),mk('✕','del',false,'Remove'));
     ul.appendChild(li);
   });
+  const solo=clips.length===1;
+  clips.forEach(c=>{if((!solo||clips[0]!==c)&&c.pv)c.pv.pause()});
+  $('cutCard').hidden=!solo;
+  if(solo){
+    const c=clips[0];
+    if(!c.ed){const e=buildEditor(c);c.ed=e.root;c.upd=e.update}
+    if($('cutBody').firstChild!==c.ed)$('cutBody').replaceChildren(c.ed);
+    c.upd();
+  }
   const total=clips.reduce((a,c)=>a+kept(c),0);
   $('mgTotal').textContent=clips.length?clips.length+(clips.length>1?' clips':' clip')+' · '+fmtT(total)+' in the final video':'';
   $('mgGo').disabled=mgBusy||!canGo();
 }
 $('mgList').onclick=e=>{
   const b=e.target.closest('button');if(!b||mgBusy||!b.dataset.act)return;
-  const i=+b.dataset.i,a=b.dataset.act,c=clips[i];
-  if(a==='del'){if(c.pv)c.pv.pause();clips.splice(i,1)}
-  else if(a==='up'||a==='down'){const j=a==='up'?i-1:i+1;[clips[i],clips[j]]=[clips[j],clips[i]]}
-  else if(a==='open'){c.open=!c.open;if(!c.open&&c.pv)c.pv.pause()}
-  else if(a==='setS'){c.ds=fmtP(c.pv.currentTime)}
-  else if(a==='setE'){c.de=fmtP(c.pv.currentTime)}
-  else if(a==='delcut'){const nc=normCuts(c);nc.splice(+b.dataset.j,1);c.cuts=nc}
-  else if(a==='addcut'){
-    const s0=parseT(c.ds),e0=parseT(c.de);
-    if(s0===null||e0===null||e0-s0<0.05){$('mgStatus').textContent='Enter a start and an end for the part to remove. The end must be after the start. Times look like 5.5, 0:05.5 or 1:02.';return}
-    c.cuts=normCuts({dur:c.dur,cuts:[...c.cuts,[s0,Math.min(e0,c.dur)]]});c.ds='';c.de='';$('mgStatus').textContent='';
-  }
+  const i=+b.dataset.i,a=b.dataset.act;
+  if(a==='del'){if(clips[i].pv)clips[i].pv.pause();clips.splice(i,1)}
+  else{const j=a==='up'?i-1:i+1;[clips[i],clips[j]]=[clips[j],clips[i]]}
   mgRender();
 };
-$('mgList').addEventListener('input',e=>{
-  const t=e.target,c=clips[+t.dataset.i];if(!c)return;
-  if(t.dataset.f)c[t.dataset.f]=t.value;
-  else if(t.dataset.skip)c.skip=t.checked;
-});
 $('mgFile').onchange=e=>{mgAdd(e.target.files);e.target.value=''};
 const mgdz=$('mgDrop');
 ['dragenter','dragover'].forEach(t=>mgdz.addEventListener(t,e=>{e.preventDefault();mgdz.classList.add('over')}));
@@ -369,12 +424,12 @@ $('mgCut').onclick=async()=>{
   const f=new File([mgLastBlob],'merged.'+(mgLastBlob.type==='video/mp4'?'mp4':'webm'),{type:mgLastBlob.type});
   const c=await clipMeta(f);if(!c)return;
   if(!mgStash)mgStash=clips;          // keep the original clips so you can go back to them
-  c.open=true;clips=[c];
+  clips=[c];
   $('mgSize').value='first';$('mgFit').value='fit';$('mgOff').value=0;
   $('mgResult').hidden=true;$('mgBack').hidden=false;$('mgProg').hidden=true;
   mgRender();
-  $('mgStatus').textContent='Your merged video is loaded below. Cut out the parts you don’t want, then click Create video. The original clips are kept, and “Back to my clips” returns to them.';
-  $('mgList').scrollIntoView({behavior:'smooth'});
+  $('mgStatus').textContent='Your merged video is in the cut editor. Mark the parts you don’t want, then click Create video. “Back to my clips” returns to your original clips.';
+  $('cutCard').scrollIntoView({behavior:'smooth'});
 };
 $('mgBack').onclick=()=>{
   if(mgBusy||!mgStash)return;

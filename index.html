@@ -108,6 +108,10 @@
         <span>Drop several files here, or click to choose. You can add more at any time.</span>
       </label>
       <ul class="clips" id="mgList"></ul>
+      <div class="cutcard" id="cutCard" hidden>
+        <div class="cc-head"><b>Cut parts out of your video</b><span>Remove any sections you don’t want. Each removed part is joined up automatically.</span></div>
+        <div id="cutBody"></div>
+      </div>
       <div class="wmgrid">
         <label>Output size<select id="mgSize"><option value="first">Same as the first clip</option><option value="1080p">1920 × 1080 (landscape)</option><option value="720p">1280 × 720 (landscape)</option><option value="vert">1080 × 1920 (vertical, for Shorts or Reels)</option></select></label>
         <label>When a clip’s shape differs<select id="mgFit"><option value="fit">Fit inside, with black bars</option><option value="fill">Fill the frame and crop the edges</option></select></label>
