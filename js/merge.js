@@ -1,5 +1,5 @@
 // Merge clips: plays each video in order, draws it to one canvas and records everything as a single file.
-let clips=[],mgBusy=false,mgStash=null,mgLastBlob=null;
+let clips=[],mgBusy=false,mgStash=null,mgLastBlob=null,mgLastJoins=[];
 const cutSupported=!!(window.VideoEncoder&&window.AudioEncoder&&window.VideoFrame&&window.AudioData&&window.OfflineAudioContext&&('requestVideoFrameCallback' in HTMLVideoElement.prototype));
 const fmtT=s=>{s=Math.round(s);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -15,7 +15,7 @@ function clipMeta(f){
   return new Promise(res=>{
     const v=document.createElement('video'),url=URL.createObjectURL(f);
     v.preload='metadata';v.muted=true;v.src=url;
-    v.onloadedmetadata=()=>res({file:f,url,dur:v.duration,w:v.videoWidth,h:v.videoHeight,cuts:[],fx:[],skip:true,pv:null,ed:null});
+    v.onloadedmetadata=()=>res({file:f,url,dur:v.duration,w:v.videoWidth,h:v.videoHeight,cuts:[],fx:[],joins:[],skip:true,pv:null,ed:null});
     v.onerror=()=>{$('mgStatus').textContent='“'+f.name+'” can’t be read by this browser, so it was skipped. Try an MP4 (H.264) or WebM file.';res(null)};
   });
 }
@@ -43,12 +43,12 @@ const hasCuts=()=>clips.some(c=>c.cuts.length>0||c.fx.length>0);
 const canGo=()=>clips.length>=2||(clips.length===1&&hasCuts());
 
 // ----- effects -----
-const FXN={bw:'Black and white',sepia:'Sepia',blur:'Blur',bright:'Brighter',fadein:'Fade in',fadeout:'Fade out',zin:'Zoom in',zout:'Zoom out'};
+const FXN={bw:'Black and white',sepia:'Sepia',blur:'Blur',bright:'Brighter',fadein:'Fade in',fadeout:'Fade out',zin:'Zoom in',zout:'Zoom out',tblack:'Fade through black',twhite:'Flash through white',tblur:'Blur transition',tzoom:'Zoom punch'};
 function fxState(fx,t,W){ // what to apply at source time t; W is the picture width in pixels
-  const f=[];let zoom=1,fade=0;
+  const f=[];let zoom=1,fade=0,white=0;
   for(const x of fx){
     if(t<x.s||t>=x.e)continue;
-    const p=(t-x.s)/(x.e-x.s);
+    const p=(t-x.s)/(x.e-x.s),w=1-Math.abs(2*p-1); // w: 0 at the edges, 1 in the middle
     if(x.t==='bw')f.push('grayscale(1)');
     else if(x.t==='sepia')f.push('sepia(1)');
     else if(x.t==='blur')f.push('blur('+(x.a*0.003*W).toFixed(1)+'px)');
@@ -57,8 +57,12 @@ function fxState(fx,t,W){ // what to apply at source time t; W is the picture wi
     else if(x.t==='fadeout')fade=Math.max(fade,p);
     else if(x.t==='zin')zoom*=1+x.a*0.06*p;
     else if(x.t==='zout')zoom*=1+x.a*0.06*(1-p);
+    else if(x.t==='tblack')fade=Math.max(fade,w);
+    else if(x.t==='twhite')white=Math.max(white,w);
+    else if(x.t==='tblur'){if(w>0.01)f.push('blur('+(x.a*0.008*W*w).toFixed(1)+'px)')}
+    else if(x.t==='tzoom')zoom*=1+x.a*0.06*w;
   }
-  return{filter:f.join(' ')||'none',zoom,fade};
+  return{filter:f.join(' ')||'none',zoom,fade,white};
 }
 function skipLoop(c){
   const tick=()=>{
@@ -83,17 +87,20 @@ function buildEditor(c){
    '<li><b>3</b><span>Then click <em>Cut out this part</em> to remove it, or choose an effect and click <em>Add effect to this part</em>. Repeat as often as you like.</span></li></ol>'+
    '<div class="vwrap"></div>'+
    '<div class="nudge"><button class="pp">▶ Play</button><button data-n="-1">−1 s</button><button data-n="-0.1">−0.1 s</button><button data-n="0.1">+0.1 s</button><button data-n="1">+1 s</button></div>'+
-   '<div class="tlw"><div class="tl2"><div class="cutsl"></div><div class="sel" hidden></div><i class="mk" hidden></i><i class="h hs" hidden></i><i class="h he" hidden></i><b class="ph"></b></div>'+
+   '<div class="tlw"><div class="tl2"><div class="cutsl"></div><div class="jl"></div><div class="sel" hidden></div><i class="mk" hidden></i><i class="h hs" hidden></i><i class="h he" hidden></i><b class="ph"></b></div>'+
    '<div class="fxl" title="Effects"></div>'+
    '<div class="tlab"><span>0:00.0</span><span class="now"></span><span class="tot"></span></div>'+
-   '<div class="legend"><span><i class="k a"></i>Part you are selecting</span><span><i class="k r"></i>Removed</span><span><i class="k f"></i>Effect</span><span><i class="k p"></i>Where the video is now</span></div></div>'+
+   '<div class="legend"><span><i class="k a"></i>Part you are selecting</span><span><i class="k r"></i>Removed</span><span><i class="k f"></i>Effect</span><span><i class="k j"></i>Where two clips join</span><span><i class="k p"></i>Where the video is now</span></div></div>'+
    '<div class="marks"><div class="mb"><button class="btn sec bS">Start here</button><input class="iS" placeholder="0:00.0" aria-label="Start of the part"></div>'+
    '<div class="mb"><button class="btn sec bE">End here</button><input class="iE" placeholder="0:00.0" aria-label="End of the part"></div>'+
    '<button class="btn sec bP">Preview this part</button></div>'+
    '<button class="btn cgo" disabled>Cut out this part</button>'+
-   '<div class="fxrow"><label>Effect<select class="fxs"><option value="bw">Black and white</option><option value="sepia">Sepia (old film look)</option><option value="blur">Blur</option><option value="bright">Brighter</option><option value="fadein">Fade in (from black)</option><option value="fadeout">Fade out (to black)</option><option value="zin">Zoom in slowly</option><option value="zout">Zoom out slowly</option></select></label>'+
+   '<div class="fxrow"><label>Effect<select class="fxs"><option value="bw">Black and white</option><option value="sepia">Sepia (old film look)</option><option value="blur">Blur</option><option value="bright">Brighter</option><option value="fadein">Fade in (from black)</option><option value="fadeout">Fade out (to black)</option><option value="zin">Zoom in slowly</option><option value="zout">Zoom out slowly</option><optgroup label="Transitions (strongest in the middle of your selection)"><option value="tblack">Fade through black</option><option value="twhite">Flash through white</option><option value="tblur">Blur transition</option><option value="tzoom">Zoom punch</option></optgroup></select></label>'+
    '<label class="fxamt" hidden>Strength <b class="fxv">5</b><input type="range" class="fxa" min="1" max="10" value="5"></label>'+
    '<button class="btn sec fxgo" disabled>Add effect to this part</button></div>'+
+   '<p class="tnote" hidden>A transition is strongest in the middle of your selection. To blend two clips, select a little before and a little after the spot where they meet.</p>'+
+   '<div class="jnrow" hidden><h4>Add a transition where two clips join</h4><p class="hint">The dashed marks on the bar show where your clips join. Pick a join and a style, and the transition is placed exactly around it.</p>'+
+   '<div class="fxrow"><label>Where<select class="jsel"></select></label><label>Style<select class="jty"><option value="tblack">Fade through black</option><option value="twhite">Flash through white</option><option value="tblur">Blur</option><option value="tzoom">Zoom punch</option></select></label><label>Length<select class="jlen"><option value="0.4">Short (0.4 s)</option><option value="0.8" selected>Medium (0.8 s)</option><option value="1.5">Long (1.5 s)</option></select></label><button class="btn jgo">Add transition at this join</button></div></div>'+
    '<p class="msg" role="status"></p>'+
    '<label class="skip"><input type="checkbox" class="ck" checked> Skip removed parts while previewing</label>'+
    '<h4>Parts you are removing</h4><ul class="cuts"></ul>'+
@@ -116,7 +123,8 @@ function buildEditor(c){
     const st=fxState(c.fx,t,pv.clientWidth||c.w);
     pv.style.filter=st.filter==='none'?'':st.filter;
     pv.style.transform=st.zoom!==1?'scale('+st.zoom+')':'';
-    pv.style.opacity=String(1-Math.min(1,st.fade));
+    const dim=Math.min(1,Math.max(st.fade,st.white));
+    pv.style.opacity=String(1-dim);q('.vwrap').style.background=st.white>st.fade?'#fff':'#000';
   }
   c.tick=tick;
 
@@ -125,6 +133,8 @@ function buildEditor(c){
     normCuts(c).forEach(([s,e])=>{const b=document.createElement('i');b.style.left=pct(s);b.style.width=(100*(e-s)/c.dur)+'%';cutsl.appendChild(b)});
     const fxl=q('.fxl');fxl.innerHTML='';
     c.fx.forEach(x=>{const b=document.createElement('i');b.style.left=pct(x.s);b.style.width=(100*(x.e-x.s)/c.dur)+'%';b.title=FXN[x.t];fxl.appendChild(b)});
+    const jl=q('.jl');jl.innerHTML='';
+    (c.joins||[]).forEach((t,i)=>{const b=document.createElement('i');b.style.left=pct(t);b.title='Clips '+(i+1)+' and '+(i+2)+' join here';jl.appendChild(b)});
     const hasS=sel.s!=null,hasE=sel.e!=null;
     const mk=q('.mk'),sl=q('.sel'),hs=q('.hs'),he=q('.he');
     mk.hidden=!(hasS&&!hasE);if(hasS)mk.style.left=pct(sel.s);
@@ -190,7 +200,7 @@ function buildEditor(c){
     sel.s=sel.e=null;msg('Part removed. You can mark another part, or click “Create video” below to save.');mgRender();
   };
   const fxs=q('.fxs');
-  fxs.onchange=()=>{q('.fxamt').hidden=!['blur','bright','zin','zout'].includes(fxs.value)};
+  fxs.onchange=()=>{q('.fxamt').hidden=!['blur','bright','zin','zout','tblur','tzoom'].includes(fxs.value);q('.tnote').hidden=!fxs.value.startsWith('t')};
   q('.fxa').oninput=e=>{q('.fxv').textContent=e.target.value};
   q('.fxgo').onclick=()=>{
     if(sel.s==null||sel.e==null||sel.e-sel.s<0.1)return;
@@ -210,6 +220,19 @@ function buildEditor(c){
     if(b.dataset.act==='jump')pv.currentTime=Math.max(0,c.fx[j].s-0.5);
     else{c.fx.splice(j,1);mgRender()}
   };
+  if(c.joins&&c.joins.length){
+    q('.jnrow').hidden=false;
+    const js=q('.jsel');
+    c.joins.forEach((t,i)=>{const o=document.createElement('option');o.value=i;o.textContent='Join '+(i+1)+' (at '+fmtP(t)+')';js.appendChild(o)});
+    js.onchange=()=>{pv.pause();pv.currentTime=Math.max(0,c.joins[+js.value]-0.6)};
+    q('.jgo').onclick=()=>{
+      const k=+js.value,j=c.joins[k],len=+q('.jlen').value;
+      c.fx.push({t:q('.jty').value,s:Math.max(0,j-len/2),e:Math.min(c.dur,j+len/2),a:5});
+      c.fx.sort((x,y)=>x.s-y.s);
+      msg('Transition added at join '+(k+1)+'. Press Play from a little before it to see it. Click “Create video” below to save.');
+      pv.pause();pv.currentTime=Math.max(0,j-len/2-0.5);mgRender();
+    };
+  }
   return{root,update};
 }
 function mgRender(){
@@ -320,7 +343,7 @@ async function legacyMerge(){
       done+=clips[i].dur;
     }
     await sleep(250+adelay*1000);rec.stop();await finished;
-    const type=mime.split(';')[0],isMp4=type==='video/mp4';mgLastBlob=new Blob(chunks,{type});const url=URL.createObjectURL(mgLastBlob);
+    const type=mime.split(';')[0],isMp4=type==='video/mp4';mgLastJoins=[];mgLastBlob=new Blob(chunks,{type});const url=URL.createObjectURL(mgLastBlob);
     const pv=document.createElement('video');pv.src=url;pv.controls=true;pv.playsInline=true;
     $('mgOut').innerHTML='';$('mgOut').appendChild(pv);
     $('mgDl').href=url;$('mgDl').download='merged.'+(isMp4?'mp4':'webm');
@@ -365,6 +388,7 @@ async function exactMerge(){
     });
     if(!plan.length)throw new Error('everything was cut out, so there is nothing left to save.');
     const total=plan.reduce((a,q)=>a+q.e-q.s,0);
+    const joinsNow=[];{let acc=0;clips.forEach((x,i)=>{acc+=kept(x);if(i<clips.length-1)joinsNow.push(acc)})}
 
     const target=new Mp4Muxer.ArrayBufferTarget();
     const muxer=new Mp4Muxer.Muxer({target,video:{codec:vc.mux,width:W,height:H},audio:{codec:acfg.mux,sampleRate:SR,numberOfChannels:CH},fastStart:'in-memory'});
@@ -401,9 +425,9 @@ async function exactMerge(){
       const n=Math.round((seg.e-seg.s)*SR),st=Math.round(seg.s*SR),L=new Float32Array(n),R=new Float32Array(n);
       if(aL){const m=Math.max(0,Math.min(n,aL.length-st));if(m>0){L.set(aL.subarray(st,st+m));R.set(aR.subarray(st,st+m))}}
       for(const x of clips[seg.ci].fx){ // fade the sound together with the picture
-        if(x.t!=='fadein'&&x.t!=='fadeout')continue;
+        if(x.t!=='fadein'&&x.t!=='fadeout'&&x.t!=='tblack')continue;
         const j0=Math.max(0,Math.round((x.s-seg.s)*SR)),j1=Math.min(n,Math.round((x.e-seg.s)*SR));
-        for(let j=j0;j<j1;j++){const p=(seg.s+j/SR-x.s)/(x.e-x.s),g=x.t==='fadein'?p:1-p;L[j]*=g;R[j]*=g}
+        for(let j=j0;j<j1;j++){const p=(seg.s+j/SR-x.s)/(x.e-x.s),g=x.t==='fadein'?p:x.t==='tblack'?Math.abs(2*p-1):1-p;L[j]*=g;R[j]*=g}
       }
       let a=L,c=R;
       if(skip>0){const k=Math.min(skip,n);a=L.subarray(k);c=R.subarray(k);skip-=k}
@@ -424,7 +448,7 @@ async function exactMerge(){
       if(st.zoom!==1){ctx.translate(W/2,H/2);ctx.scale(st.zoom,st.zoom);ctx.translate(-W/2,-H/2)}
       drawFit(ctx,v,v.videoWidth,v.videoHeight,W,H,fit);
       ctx.restore();
-      if(st.fade>0){ctx.save();ctx.globalAlpha=Math.min(1,st.fade);ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);ctx.restore()}
+      for(const[al,col]of[[st.fade,'#000'],[st.white,'#fff']])if(al>0){ctx.save();ctx.globalAlpha=Math.min(1,al);ctx.fillStyle=col;ctx.fillRect(0,0,W,H);ctx.restore()}
     };
     const vids={};
     const getVid=ci=>vids[ci]||(vids[ci]=(async()=>{
@@ -474,7 +498,7 @@ async function exactMerge(){
     await venc.flush();await aenc.flush();
     if(encErr)throw encErr;
     muxer.finalize();
-    mgLastBlob=new Blob([target.buffer],{type:'video/mp4'});const url=URL.createObjectURL(mgLastBlob);
+    mgLastJoins=joinsNow;mgLastBlob=new Blob([target.buffer],{type:'video/mp4'});const url=URL.createObjectURL(mgLastBlob);
     const pv=document.createElement('video');pv.src=url;pv.controls=true;pv.playsInline=true;
     $('mgOut').innerHTML='';$('mgOut').appendChild(pv);
     $('mgDl').href=url;$('mgDl').download='merged.mp4';
@@ -501,6 +525,7 @@ $('mgCut').onclick=async()=>{
   if(mgBusy||!mgLastBlob)return;
   const f=new File([mgLastBlob],'merged.'+(mgLastBlob.type==='video/mp4'?'mp4':'webm'),{type:mgLastBlob.type});
   const c=await clipMeta(f);if(!c)return;
+  c.joins=mgLastJoins.slice();
   if(!mgStash)mgStash=clips;          // keep the original clips so you can go back to them
   clips=[c];
   $('mgSize').value='first';$('mgFit').value='fit';$('mgOff').value=0;
