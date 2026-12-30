@@ -101,7 +101,7 @@
 
   <div id="mergeMode" hidden>
     <div class="panel">
-      <div class="bar-top"><div class="meta"><b>Merge and cut clips</b><span>Clips play in the order shown. Use the arrows to reorder them. Once the video is created you can cut parts out of it.</span></div></div>
+      <div class="bar-top"><div class="meta"><b>Merge and cut clips</b><span>Clips play in the order shown. Use the arrows to reorder them. Once the video is created you can cut parts out of it and add effects.</span></div></div>
       <label class="drop small" id="mgDrop">
         <input class="vh" id="mgFile" type="file" accept="video/*" multiple>
         <strong>Add video clips</strong>
@@ -109,7 +109,7 @@
       </label>
       <ul class="clips" id="mgList"></ul>
       <div class="cutcard" id="cutCard" hidden>
-        <div class="cc-head"><b>Cut parts out of your video</b><span>Remove any sections you don’t want. Each removed part is joined up automatically.</span></div>
+        <div class="cc-head"><b>Cut parts and add effects</b><span>Remove sections you don’t want, or add an effect to any stretch. Cut parts are joined up automatically.</span></div>
         <div id="cutBody"></div>
       </div>
       <div class="wmgrid">
@@ -126,7 +126,7 @@
       <div class="prog" id="mgProg" hidden><div></div></div>
       <p class="note" id="mgStatus">Add at least two clips. Creating the video runs in real time, so ten minutes of clips takes about ten minutes. Keep this tab open and visible.</p>
       <div id="mgResult" hidden>
-        <div class="bar-top"><div class="meta"><b>Your merged video is ready</b><span id="mgNote"></span></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sec" id="mgCut" hidden>Cut parts from this video</button><a class="btn" id="mgDl" download>Download</a></div></div>
+        <div class="bar-top"><div class="meta"><b>Your merged video is ready</b><span id="mgNote"></span></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sec" id="mgCut" hidden>Cut parts or add effects</button><a class="btn" id="mgDl" download>Download</a></div></div>
         <div class="out" id="mgOut"></div>
       </div>
     </div>
