@@ -163,3 +163,6 @@ footer{border-top:1px solid var(--line);margin-top:36px;padding:22px 0 40px;colo
 .ed .jnrow{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--acc);border-radius:10px;background:var(--surface)}
 .ed .jnrow h4{margin:0}
 .ed .jnrow .hint{margin:0;color:var(--mute);font-size:.9rem}
+.ed .cutfx{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end}
+.ed .cutfx label{display:flex;flex-direction:column;gap:6px;font-size:.88rem;color:var(--mute)}
+.ed .cutfx select{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);min-width:210px}

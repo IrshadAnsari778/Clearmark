@@ -15,7 +15,7 @@ function clipMeta(f){
   return new Promise(res=>{
     const v=document.createElement('video'),url=URL.createObjectURL(f);
     v.preload='metadata';v.muted=true;v.src=url;
-    v.onloadedmetadata=()=>res({file:f,url,dur:v.duration,w:v.videoWidth,h:v.videoHeight,cuts:[],fx:[],joins:[],skip:true,pv:null,ed:null});
+    v.onloadedmetadata=()=>res({file:f,url,dur:v.duration,w:v.videoWidth,h:v.videoHeight,cuts:[],fx:[],joins:[],cutTr:{t:'none',len:0.8},skip:true,pv:null,ed:null});
     v.onerror=()=>{$('mgStatus').textContent='“'+f.name+'” can’t be read by this browser, so it was skipped. Try an MP4 (H.264) or WebM file.';res(null)};
   });
 }
@@ -44,24 +44,37 @@ const canGo=()=>clips.length>=2||(clips.length===1&&hasCuts());
 
 // ----- effects -----
 const FXN={bw:'Black and white',sepia:'Sepia',blur:'Blur',bright:'Brighter',fadein:'Fade in',fadeout:'Fade out',zin:'Zoom in',zout:'Zoom out',tblack:'Fade through black',twhite:'Flash through white',tblur:'Blur transition',tzoom:'Zoom punch'};
-function fxState(fx,t,W){ // what to apply at source time t; W is the picture width in pixels
+const cutJoins=c=>normCuts(c).filter(([a,b])=>a>0.05&&b<c.dur-0.05); // cuts that leave picture on both sides
+function cutW(c,t){ // 0..1: how strong the cut-point transition is at source time t (strongest right at the join)
+  const half=c.cutTr.len/2;
+  for(const[a,b]of cutJoins(c)){
+    if(t>=a-half&&t<a)return(t-(a-half))/half;
+    if(t>=b&&t<b+half)return 1-(t-b)/half;
+  }
+  return 0;
+}
+const insideCut=(c,s,e)=>normCuts(c).some(([a,b])=>s>=a-0.001&&e<=b+0.001);
+function fxState(fx,t,W,c){ // what to apply at source time t; W is the picture width in pixels
   const f=[];let zoom=1,fade=0,white=0;
+  const add=(type,a,p,w)=>{
+    if(type==='bw')f.push('grayscale(1)');
+    else if(type==='sepia')f.push('sepia(1)');
+    else if(type==='blur')f.push('blur('+(a*0.003*W).toFixed(1)+'px)');
+    else if(type==='bright')f.push('brightness('+(1+a*0.08).toFixed(2)+')');
+    else if(type==='fadein')fade=Math.max(fade,1-p);
+    else if(type==='fadeout')fade=Math.max(fade,p);
+    else if(type==='zin')zoom*=1+a*0.06*p;
+    else if(type==='zout')zoom*=1+a*0.06*(1-p);
+    else if(type==='tblack')fade=Math.max(fade,w);
+    else if(type==='twhite')white=Math.max(white,w);
+    else if(type==='tblur'){if(w>0.01)f.push('blur('+(a*0.008*W*w).toFixed(1)+'px)')}
+    else if(type==='tzoom')zoom*=1+a*0.06*w;
+  };
   for(const x of fx){
     if(t<x.s||t>=x.e)continue;
-    const p=(t-x.s)/(x.e-x.s),w=1-Math.abs(2*p-1); // w: 0 at the edges, 1 in the middle
-    if(x.t==='bw')f.push('grayscale(1)');
-    else if(x.t==='sepia')f.push('sepia(1)');
-    else if(x.t==='blur')f.push('blur('+(x.a*0.003*W).toFixed(1)+'px)');
-    else if(x.t==='bright')f.push('brightness('+(1+x.a*0.08).toFixed(2)+')');
-    else if(x.t==='fadein')fade=Math.max(fade,1-p);
-    else if(x.t==='fadeout')fade=Math.max(fade,p);
-    else if(x.t==='zin')zoom*=1+x.a*0.06*p;
-    else if(x.t==='zout')zoom*=1+x.a*0.06*(1-p);
-    else if(x.t==='tblack')fade=Math.max(fade,w);
-    else if(x.t==='twhite')white=Math.max(white,w);
-    else if(x.t==='tblur'){if(w>0.01)f.push('blur('+(x.a*0.008*W*w).toFixed(1)+'px)')}
-    else if(x.t==='tzoom')zoom*=1+x.a*0.06*w;
+    const p=(t-x.s)/(x.e-x.s);add(x.t,x.a,p,1-Math.abs(2*p-1));
   }
+  if(c&&c.cutTr&&c.cutTr.t!=='none'){const w=cutW(c,t);if(w>0)add(c.cutTr.t,5,0.5,w)}
   return{filter:f.join(' ')||'none',zoom,fade,white};
 }
 function skipLoop(c){
@@ -95,6 +108,7 @@ function buildEditor(c){
    '<div class="mb"><button class="btn sec bE">End here</button><input class="iE" placeholder="0:00.0" aria-label="End of the part"></div>'+
    '<button class="btn sec bP">Preview this part</button></div>'+
    '<button class="btn cgo" disabled>Cut out this part</button>'+
+   '<div class="cutfx"><label>Smooth the join where a part is cut out<select class="ctt"><option value="none">No transition (hard cut)</option><option value="tblack">Fade through black</option><option value="twhite">Flash through white</option><option value="tblur">Blur</option><option value="tzoom">Zoom punch</option></select></label><label>Length<select class="ctl"><option value="0.4">Short (0.4 s)</option><option value="0.8" selected>Medium (0.8 s)</option><option value="1.5">Long (1.5 s)</option></select></label></div>'+
    '<div class="fxrow"><label>Effect<select class="fxs"><option value="bw">Black and white</option><option value="sepia">Sepia (old film look)</option><option value="blur">Blur</option><option value="bright">Brighter</option><option value="fadein">Fade in (from black)</option><option value="fadeout">Fade out (to black)</option><option value="zin">Zoom in slowly</option><option value="zout">Zoom out slowly</option><optgroup label="Transitions (strongest in the middle of your selection)"><option value="tblack">Fade through black</option><option value="twhite">Flash through white</option><option value="tblur">Blur transition</option><option value="tzoom">Zoom punch</option></optgroup></select></label>'+
    '<label class="fxamt" hidden>Strength <b class="fxv">5</b><input type="range" class="fxa" min="1" max="10" value="5"></label>'+
    '<button class="btn sec fxgo" disabled>Add effect to this part</button></div>'+
@@ -120,7 +134,7 @@ function buildEditor(c){
   function tick(){
     const t=pv.currentTime||0;
     q('.ph').style.left=pct(t);q('.now').textContent='Now: '+fmtP(t);
-    const st=fxState(c.fx,t,pv.clientWidth||c.w);
+    const st=fxState(c.fx,t,pv.clientWidth||c.w,c);
     pv.style.filter=st.filter==='none'?'':st.filter;
     pv.style.transform=st.zoom!==1?'scale('+st.zoom+')':'';
     const dim=Math.min(1,Math.max(st.fade,st.white));
@@ -159,7 +173,7 @@ function buildEditor(c){
     if(!c.fx.length){const li=document.createElement('li');li.className='none';li.textContent='No effects yet.';fl.appendChild(li)}
     c.fx.forEach((x,j)=>{
       const li=document.createElement('li');
-      const t=document.createElement('span');t.textContent=FXN[x.t]+': '+fmtP(x.s)+' to '+fmtP(x.e);
+      const t=document.createElement('span');t.textContent=FXN[x.t]+': '+fmtP(x.s)+' to '+fmtP(x.e)+(insideCut(c,x.s,x.e)?' (cut out, so not shown)':'');
       const g=document.createElement('button');g.textContent='Go to it';g.dataset.act='jump';g.dataset.j=j;
       const b=document.createElement('button');b.textContent='Remove';b.dataset.act='del';b.dataset.j=j;
       const w=document.createElement('span');w.className='bt';w.append(g,b);li.append(t,w);fl.appendChild(li);
@@ -199,11 +213,14 @@ function buildEditor(c){
     c.cuts=normCuts({dur:c.dur,cuts:[...c.cuts,[sel.s,sel.e]]});
     sel.s=sel.e=null;msg('Part removed. You can mark another part, or click “Create video” below to save.');mgRender();
   };
+  q('.ctt').onchange=e=>{c.cutTr.t=e.target.value;msg(c.cutTr.t==='none'?'Cuts will be hard cuts.':'Every cut will be smoothed with this transition. Press Play across a cut to see it.');update()};
+  q('.ctl').onchange=e=>{c.cutTr.len=+e.target.value;update()};
   const fxs=q('.fxs');
   fxs.onchange=()=>{q('.fxamt').hidden=!['blur','bright','zin','zout','tblur','tzoom'].includes(fxs.value);q('.tnote').hidden=!fxs.value.startsWith('t')};
   q('.fxa').oninput=e=>{q('.fxv').textContent=e.target.value};
   q('.fxgo').onclick=()=>{
     if(sel.s==null||sel.e==null||sel.e-sel.s<0.1)return;
+    if(insideCut(c,sel.s,sel.e)){msg('That part is already cut out, so an effect there would never show. Choose a part that stays in the video.');return}
     c.fx.push({t:fxs.value,s:sel.s,e:sel.e,a:+q('.fxa').value});c.fx.sort((x,y)=>x.s-y.s);
     sel.s=sel.e=null;msg('Effect added. Press Play to see it. Click “Create video” below to save.');mgRender();
   };
@@ -227,6 +244,7 @@ function buildEditor(c){
     js.onchange=()=>{pv.pause();pv.currentTime=Math.max(0,c.joins[+js.value]-0.6)};
     q('.jgo').onclick=()=>{
       const k=+js.value,j=c.joins[k],len=+q('.jlen').value;
+      if(insideCut(c,Math.max(0,j-len/2),Math.min(c.dur,j+len/2))){msg('That join is inside a part you cut out, so a transition there would never show.');return}
       c.fx.push({t:q('.jty').value,s:Math.max(0,j-len/2),e:Math.min(c.dur,j+len/2),a:5});
       c.fx.sort((x,y)=>x.s-y.s);
       msg('Transition added at join '+(k+1)+'. Press Play from a little before it to see it. Click “Create video” below to save.');
@@ -429,6 +447,14 @@ async function exactMerge(){
         const j0=Math.max(0,Math.round((x.s-seg.s)*SR)),j1=Math.min(n,Math.round((x.e-seg.s)*SR));
         for(let j=j0;j<j1;j++){const p=(seg.s+j/SR-x.s)/(x.e-x.s),g=x.t==='fadein'?p:x.t==='tblack'?Math.abs(2*p-1):1-p;L[j]*=g;R[j]*=g}
       }
+      const cc=clips[seg.ci];
+      if(cc.cutTr.t==='tblack'){ // the sound dips with the picture at each cut point
+        const half=cc.cutTr.len/2;
+        for(const[ja,jb]of cutJoins(cc))for(const[r0,r1]of[[ja-half,ja],[jb,jb+half]]){
+          const j0=Math.max(0,Math.round((r0-seg.s)*SR)),j1=Math.min(n,Math.round((r1-seg.s)*SR));
+          for(let j=j0;j<j1;j++){const g=1-cutW(cc,seg.s+j/SR);L[j]*=g;R[j]*=g}
+        }
+      }
       let a=L,c=R;
       if(skip>0){const k=Math.min(skip,n);a=L.subarray(k);c=R.subarray(k);skip-=k}
       if(a.length)await pushAudio(a,c);
@@ -440,9 +466,10 @@ async function exactMerge(){
       const vf=new VideoFrame(cv,{timestamp:Math.round(nextK*1e6/FPS),duration:Math.round(1e6/FPS)});
       venc.encode(vf,{keyFrame:nextK%60===0});vf.close();nextK++;
     };
-    const paintFrame=(v,mt,fxs)=>{
-      if(!fxs.length){drawFit(ctx,v,v.videoWidth,v.videoHeight,W,H,fit);return}
-      const st=fxState(fxs,mt,W);
+    const paintFrame=(v,mt,cl)=>{
+      const fxs=cl.fx,hasTr=cl.cutTr.t!=='none'&&cutJoins(cl).length>0;
+      if(!fxs.length&&!hasTr){drawFit(ctx,v,v.videoWidth,v.videoHeight,W,H,fit);return}
+      const st=fxState(fxs,mt,W,cl);
       ctx.save();
       if(st.filter!=='none'&&'filter' in ctx)ctx.filter=st.filter;
       if(st.zoom!==1){ctx.translate(W/2,H/2);ctx.scale(st.zoom,st.zoom);ctx.translate(-W/2,-H/2)}
@@ -479,7 +506,7 @@ async function exactMerge(){
           if(k<nextK)return;                              // extra frame for this slot: drop it
           if(first){first=false;nextK=k}
           while(nextK<k)emit();                           // hold the previous picture for any skipped slots
-          paintFrame(v,mt,clips[seg.ci].fx);
+          paintFrame(v,mt,clips[seg.ci]);
           emit();
           const pr=Math.min(1,g/total);mgBar(pr);
           $('mgStatus').textContent='Creating video… part '+(p+1)+' of '+plan.length+', '+Math.round(100*pr)+'%. Keep this tab open.';
