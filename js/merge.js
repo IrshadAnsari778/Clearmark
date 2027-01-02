@@ -1,5 +1,29 @@
 // Merge clips: plays each video in order, draws it to one canvas and records everything as a single file.
-let clips=[],mgBusy=false,mgStash=null,mgLastBlob=null,mgLastJoins=[];
+let clips=[],mgBusy=false,mgStash=null,mgLastBlob=null,mgLastJoins=[],mgLastKinds=[],mgAutoContinue=false;
+// ----- undo and redo -----
+let hist=[],redoS=[];
+const snapH=label=>({label,list:[...clips],data:clips.map(c=>({c,cuts:c.cuts.map(x=>[...x]),fx:c.fx.map(x=>({...x}))}))});
+function updHist(){
+  document.querySelectorAll('#mgUndo,.edUndo').forEach(b=>{b.disabled=mgBusy||!hist.length;b.title=hist.length?'Undo: '+hist[hist.length-1].label:'Nothing to undo'});
+  document.querySelectorAll('#mgRedo,.edRedo').forEach(b=>{b.disabled=mgBusy||!redoS.length;b.title=redoS.length?'Redo: '+redoS[redoS.length-1].label:'Nothing to redo'});
+}
+function pushH(label){hist.push(snapH(label));if(hist.length>100)hist.shift();redoS=[];updHist()}
+function resetH(){hist=[];redoS=[];updHist()}
+function applyH(sn){
+  clips=sn.list.slice();
+  sn.data.forEach(d=>{d.c.cuts=d.cuts.map(x=>[...x]);d.c.fx=d.fx.map(x=>({...x}));if(d.c.sel){d.c.sel.s=d.c.sel.e=null}});
+  mgRender();
+}
+function undoH(){
+  if(mgBusy||!hist.length)return;
+  const sn=hist.pop();redoS.push(snapH(sn.label));applyH(sn);updHist();
+  $('mgStatus').textContent='Undid: '+sn.label;
+}
+function redoH(){
+  if(mgBusy||!redoS.length)return;
+  const sn=redoS.pop();hist.push(snapH(sn.label));applyH(sn);updHist();
+  $('mgStatus').textContent='Redid: '+sn.label;
+}
 const cutSupported=!!(window.VideoEncoder&&window.AudioEncoder&&window.VideoFrame&&window.AudioData&&window.OfflineAudioContext&&('requestVideoFrameCallback' in HTMLVideoElement.prototype));
 const fmtT=s=>{s=Math.round(s);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -15,14 +39,15 @@ function clipMeta(f){
   return new Promise(res=>{
     const v=document.createElement('video'),url=URL.createObjectURL(f);
     v.preload='metadata';v.muted=true;v.src=url;
-    v.onloadedmetadata=()=>res({file:f,url,dur:v.duration,w:v.videoWidth,h:v.videoHeight,cuts:[],fx:[],joins:[],cutTr:{t:'none',len:0.8},skip:true,pv:null,ed:null});
+    v.onloadedmetadata=()=>res({file:f,url,dur:v.duration,w:v.videoWidth,h:v.videoHeight,cuts:[],fx:[],joins:[],jk:[],stage:'cut',cutTr:{t:'none',len:0.8},skip:true,pv:null,ed:null});
     v.onerror=()=>{$('mgStatus').textContent='“'+f.name+'” can’t be read by this browser, so it was skipped. Try an MP4 (H.264) or WebM file.';res(null)};
   });
 }
 async function mgAdd(files){
   const list=[...files].filter(f=>f.type.startsWith('video/'));
   if(!list.length){$('mgStatus').textContent='Choose video files.';return}
-  (await Promise.all(list.map(clipMeta))).filter(Boolean).forEach(c=>clips.push(c));
+  const added=(await Promise.all(list.map(clipMeta))).filter(Boolean);
+  if(added.length){pushH('Add clips');added.forEach(c=>clips.push(c))}
   mgRender();
 }
 // ----- cutting helpers -----
@@ -94,31 +119,34 @@ function buildEditor(c){
   c.sel={s:null,e:null};c.stopAt=null;
   const root=document.createElement('div');root.className='ed';
   root.innerHTML=
-   '<ol class="how">'+
-   '<li><b>1</b><span>Play the video, or click on the bar below it, to find a part you want to change.</span></li>'+
-   '<li><b>2</b><span>Click <em>Start here</em> where that part begins and <em>End here</em> where it ends. You can also drag the orange handles.</span></li>'+
-   '<li><b>3</b><span>Then click <em>Cut out this part</em> to remove it, or choose an effect and click <em>Add effect to this part</em>. Repeat as often as you like.</span></li></ol>'+
+   '<div class="stages"><button class="stg" data-stage="cut">1 · Cut parts</button><button class="stg" data-stage="fx">2 · Effects and transitions</button><span class="sp"></span><button class="ub edUndo" disabled>↶ Undo</button><button class="ub edRedo" disabled>↷ Redo</button></div>'+
+   '<ol class="how only-cut"><li><b>1</b><span>Play the video, or click on the bar below it, to find a part you want to remove.</span></li>'+
+   '<li><b>2</b><span>Click <em>Start here</em> where it begins and <em>End here</em> where it ends. You can also drag the orange handles.</span></li>'+
+   '<li><b>3</b><span>Click <em>Cut out this part</em>. Repeat for other parts, then click <em>Apply cuts and continue</em>. The parts are removed for good and the rest is joined together.</span></li></ol>'+
+   '<ol class="how only-fx"><li><b>1</b><span>Add a transition exactly where two parts join (see the dashed marks on the bar), or pick any part with <em>Start here</em> and <em>End here</em>.</span></li>'+
+   '<li><b>2</b><span>Choose an effect and click <em>Add effect to this part</em>.</span></li>'+
+   '<li><b>3</b><span>Press Play to check it, then click <em>Create video</em> below to save.</span></li></ol>'+
    '<div class="vwrap"></div>'+
    '<div class="nudge"><button class="pp">▶ Play</button><button data-n="-1">−1 s</button><button data-n="-0.1">−0.1 s</button><button data-n="0.1">+0.1 s</button><button data-n="1">+1 s</button></div>'+
    '<div class="tlw"><div class="tl2"><div class="cutsl"></div><div class="jl"></div><div class="sel" hidden></div><i class="mk" hidden></i><i class="h hs" hidden></i><i class="h he" hidden></i><b class="ph"></b></div>'+
    '<div class="fxl" title="Effects"></div>'+
    '<div class="tlab"><span>0:00.0</span><span class="now"></span><span class="tot"></span></div>'+
-   '<div class="legend"><span><i class="k a"></i>Part you are selecting</span><span><i class="k r"></i>Removed</span><span><i class="k f"></i>Effect</span><span><i class="k j"></i>Where two clips join</span><span><i class="k p"></i>Where the video is now</span></div></div>'+
+   '<div class="legend"><span><i class="k a"></i>Part you are selecting</span><span><i class="k r"></i>Marked to cut</span><span><i class="k f"></i>Effect</span><span><i class="k j"></i>Where two parts join</span><span><i class="k p"></i>Where the video is now</span></div></div>'+
    '<div class="marks"><div class="mb"><button class="btn sec bS">Start here</button><input class="iS" placeholder="0:00.0" aria-label="Start of the part"></div>'+
    '<div class="mb"><button class="btn sec bE">End here</button><input class="iE" placeholder="0:00.0" aria-label="End of the part"></div>'+
    '<button class="btn sec bP">Preview this part</button></div>'+
-   '<button class="btn cgo" disabled>Cut out this part</button>'+
-   '<div class="cutfx"><label>Smooth the join where a part is cut out<select class="ctt"><option value="none">No transition (hard cut)</option><option value="tblack">Fade through black</option><option value="twhite">Flash through white</option><option value="tblur">Blur</option><option value="tzoom">Zoom punch</option></select></label><label>Length<select class="ctl"><option value="0.4">Short (0.4 s)</option><option value="0.8" selected>Medium (0.8 s)</option><option value="1.5">Long (1.5 s)</option></select></label></div>'+
-   '<div class="fxrow"><label>Effect<select class="fxs"><option value="bw">Black and white</option><option value="sepia">Sepia (old film look)</option><option value="blur">Blur</option><option value="bright">Brighter</option><option value="fadein">Fade in (from black)</option><option value="fadeout">Fade out (to black)</option><option value="zin">Zoom in slowly</option><option value="zout">Zoom out slowly</option><optgroup label="Transitions (strongest in the middle of your selection)"><option value="tblack">Fade through black</option><option value="twhite">Flash through white</option><option value="tblur">Blur transition</option><option value="tzoom">Zoom punch</option></optgroup></select></label>'+
+   '<button class="btn cgo only-cut" disabled>Cut out this part</button>'+
+   '<div class="fxrow only-fx"><label>Effect<select class="fxs"><option value="bw">Black and white</option><option value="sepia">Sepia (old film look)</option><option value="blur">Blur</option><option value="bright">Brighter</option><option value="fadein">Fade in (from black)</option><option value="fadeout">Fade out (to black)</option><option value="zin">Zoom in slowly</option><option value="zout">Zoom out slowly</option><optgroup label="Transitions (strongest in the middle of your selection)"><option value="tblack">Fade through black</option><option value="twhite">Flash through white</option><option value="tblur">Blur transition</option><option value="tzoom">Zoom punch</option></optgroup></select></label>'+
    '<label class="fxamt" hidden>Strength <b class="fxv">5</b><input type="range" class="fxa" min="1" max="10" value="5"></label>'+
    '<button class="btn sec fxgo" disabled>Add effect to this part</button></div>'+
-   '<p class="tnote" hidden>A transition is strongest in the middle of your selection. To blend two clips, select a little before and a little after the spot where they meet.</p>'+
-   '<div class="jnrow" hidden><h4>Add a transition where two clips join</h4><p class="hint">The dashed marks on the bar show where your clips join. Pick a join and a style, and the transition is placed exactly around it.</p>'+
+   '<p class="tnote only-fx" hidden>A transition is strongest in the middle of your selection. To blend two parts, select a little before and a little after the spot where they meet.</p>'+
+   '<div class="jnrow only-fx" hidden><h4>Add a transition where two parts join</h4><p class="hint">The dashed marks on the bar show where your clips join and where a part was cut out. Pick one and a style, and the transition is placed exactly around it.</p>'+
    '<div class="fxrow"><label>Where<select class="jsel"></select></label><label>Style<select class="jty"><option value="tblack">Fade through black</option><option value="twhite">Flash through white</option><option value="tblur">Blur</option><option value="tzoom">Zoom punch</option></select></label><label>Length<select class="jlen"><option value="0.4">Short (0.4 s)</option><option value="0.8" selected>Medium (0.8 s)</option><option value="1.5">Long (1.5 s)</option></select></label><button class="btn jgo">Add transition at this join</button></div></div>'+
    '<p class="msg" role="status"></p>'+
-   '<label class="skip"><input type="checkbox" class="ck" checked> Skip removed parts while previewing</label>'+
-   '<h4>Parts you are removing</h4><ul class="cuts"></ul>'+
-   '<h4>Effects you added</h4><ul class="fxlist"></ul><p class="sum"></p>';
+   '<label class="skip only-cut"><input type="checkbox" class="ck" checked> Skip marked parts while previewing</label>'+
+   '<h4 class="only-cut">Parts you are cutting out</h4><ul class="cuts only-cut"></ul>'+
+   '<button class="btn applybtn only-cut" disabled>Apply cuts and continue to effects</button>'+
+   '<h4 class="only-fx">Effects you added</h4><ul class="fxlist only-fx"></ul><p class="sum"></p>';
   const q=x=>root.querySelector(x),sel=c.sel;
   const pct=t=>(100*t/c.dur)+'%',clamp=t=>Math.min(c.dur,Math.max(0,t));
   const pv=document.createElement('video');
@@ -161,7 +189,8 @@ function buildEditor(c){
     const go=q('.cgo');go.disabled=!ok;go.textContent=ok?'Cut out this part ('+fmtP(sel.s)+' to '+fmtP(sel.e)+')':'Cut out this part';
     q('.fxgo').disabled=!(ok&&sel.e-sel.s>=0.1);q('.bP').disabled=!ok;
     const ul=q('.cuts');ul.innerHTML='';const nc=normCuts(c);
-    if(!nc.length){const li=document.createElement('li');li.className='none';li.textContent='Nothing removed yet.';ul.appendChild(li)}
+    q('.applybtn').disabled=!nc.length;
+    if(!nc.length){const li=document.createElement('li');li.className='none';li.textContent='Nothing marked yet.';ul.appendChild(li)}
     nc.forEach(([s,e],j)=>{
       const li=document.createElement('li');
       const t=document.createElement('span');t.textContent=fmtP(s)+' to '+fmtP(e)+' ('+(e-s).toFixed(1)+' s)';
@@ -210,17 +239,18 @@ function buildEditor(c){
   q('.bP').onclick=()=>{c.stopAt=sel.e;pv.currentTime=sel.s;pv.play()};
   q('.cgo').onclick=()=>{
     if(sel.s==null||sel.e==null||sel.e-sel.s<0.05)return;
+    pushH('Cut out '+fmtP(sel.s)+' to '+fmtP(sel.e));
     c.cuts=normCuts({dur:c.dur,cuts:[...c.cuts,[sel.s,sel.e]]});
     sel.s=sel.e=null;msg('Part removed. You can mark another part, or click “Create video” below to save.');mgRender();
   };
-  q('.ctt').onchange=e=>{c.cutTr.t=e.target.value;msg(c.cutTr.t==='none'?'Cuts will be hard cuts.':'Every cut will be smoothed with this transition. Press Play across a cut to see it.');update()};
-  q('.ctl').onchange=e=>{c.cutTr.len=+e.target.value;update()};
   const fxs=q('.fxs');
   fxs.onchange=()=>{q('.fxamt').hidden=!['blur','bright','zin','zout','tblur','tzoom'].includes(fxs.value);q('.tnote').hidden=!fxs.value.startsWith('t')};
   q('.fxa').oninput=e=>{q('.fxv').textContent=e.target.value};
   q('.fxgo').onclick=()=>{
     if(sel.s==null||sel.e==null||sel.e-sel.s<0.1)return;
+    if(normCuts(c).length){msg('You have cuts that aren’t applied yet. Go to step 1 and click “Apply cuts and continue to effects” first.');return}
     if(insideCut(c,sel.s,sel.e)){msg('That part is already cut out, so an effect there would never show. Choose a part that stays in the video.');return}
+    pushH('Add effect: '+FXN[fxs.value]);
     c.fx.push({t:fxs.value,s:sel.s,e:sel.e,a:+q('.fxa').value});c.fx.sort((x,y)=>x.s-y.s);
     sel.s=sel.e=null;msg('Effect added. Press Play to see it. Click “Create video” below to save.');mgRender();
   };
@@ -230,27 +260,42 @@ function buildEditor(c){
     const b=e.target.closest('button');if(!b)return;
     const nc=normCuts(c),j=+b.dataset.j;
     if(b.dataset.act==='jump')pv.currentTime=Math.max(0,nc[j][0]-0.5);
-    else{nc.splice(j,1);c.cuts=nc;mgRender()}
+    else{pushH('Put a cut back');nc.splice(j,1);c.cuts=nc;mgRender()}
   };
   q('.fxlist').onclick=e=>{
     const b=e.target.closest('button');if(!b)return;const j=+b.dataset.j;
     if(b.dataset.act==='jump')pv.currentTime=Math.max(0,c.fx[j].s-0.5);
-    else{c.fx.splice(j,1);mgRender()}
+    else{pushH('Remove effect');c.fx.splice(j,1);mgRender()}
   };
   if(c.joins&&c.joins.length){
     q('.jnrow').hidden=false;
     const js=q('.jsel');
-    c.joins.forEach((t,i)=>{const o=document.createElement('option');o.value=i;o.textContent='Join '+(i+1)+' (at '+fmtP(t)+')';js.appendChild(o)});
+    c.joins.forEach((t,i)=>{const o=document.createElement('option');o.value=i;o.textContent='Join '+(i+1)+' ('+((c.jk&&c.jk[i])==='cut'?'where a part was cut out':'where two clips meet')+', at '+fmtP(t)+')';js.appendChild(o)});
     js.onchange=()=>{pv.pause();pv.currentTime=Math.max(0,c.joins[+js.value]-0.6)};
     q('.jgo').onclick=()=>{
+      if(normCuts(c).length){msg('You have cuts that aren’t applied yet. Go to step 1 and click “Apply cuts and continue to effects” first.');return}
       const k=+js.value,j=c.joins[k],len=+q('.jlen').value;
       if(insideCut(c,Math.max(0,j-len/2),Math.min(c.dur,j+len/2))){msg('That join is inside a part you cut out, so a transition there would never show.');return}
+      pushH('Add transition: '+FXN[q('.jty').value]);
       c.fx.push({t:q('.jty').value,s:Math.max(0,j-len/2),e:Math.min(c.dur,j+len/2),a:5});
       c.fx.sort((x,y)=>x.s-y.s);
       msg('Transition added at join '+(k+1)+'. Press Play from a little before it to see it. Click “Create video” below to save.');
       pv.pause();pv.currentTime=Math.max(0,j-len/2-0.5);mgRender();
     };
   }
+  function setStage(st){
+    if(st==='fx'&&normCuts(c).length){c.stage='cut';msg('You have cuts that aren’t applied yet. Click “Apply cuts and continue to effects” first, so the effects line up with the shorter video.');return}
+    c.stage=st;root.dataset.stage=st;
+    root.querySelectorAll('.stg').forEach(b=>b.classList.toggle('on',b.dataset.stage===st));
+    msg('');update();
+  }
+  root.querySelectorAll('.stg').forEach(b=>{b.onclick=()=>setStage(b.dataset.stage)});
+  q('.edUndo').onclick=undoH;q('.edRedo').onclick=redoH;updHist();
+  q('.applybtn').onclick=()=>{
+    if(mgBusy||!normCuts(c).length)return;
+    mgAutoContinue=true;$('mgGo').click();
+  };
+  setStage(c.stage||'cut');
   return{root,update};
 }
 function mgRender(){
@@ -278,10 +323,12 @@ function mgRender(){
   const total=clips.reduce((a,c)=>a+kept(c),0);
   $('mgTotal').textContent=clips.length?clips.length+(clips.length>1?' clips':' clip')+' · '+fmtT(total)+' in the final video':'';
   $('mgGo').disabled=mgBusy||!canGo();
+  updHist();
 }
 $('mgList').onclick=e=>{
   const b=e.target.closest('button');if(!b||mgBusy||!b.dataset.act)return;
   const i=+b.dataset.i,a=b.dataset.act;
+  pushH(a==='del'?'Remove clip':'Move clip');
   if(a==='del'){if(clips[i].pv)clips[i].pv.pause();clips.splice(i,1)}
   else{const j=a==='up'?i-1:i+1;[clips[i],clips[j]]=[clips[j],clips[i]]}
   mgRender();
@@ -291,7 +338,7 @@ const mgdz=$('mgDrop');
 ['dragenter','dragover'].forEach(t=>mgdz.addEventListener(t,e=>{e.preventDefault();mgdz.classList.add('over')}));
 ['dragleave','drop'].forEach(t=>mgdz.addEventListener(t,e=>{e.preventDefault();mgdz.classList.remove('over')}));
 mgdz.addEventListener('drop',e=>mgAdd(e.dataTransfer.files));
-$('mgClear').onclick=()=>{if(mgBusy)return;clips=[];mgStash=null;$('mgBack').hidden=true;$('mgResult').hidden=true;$('mgStatus').textContent='';mgRender()};
+$('mgClear').onclick=()=>{if(mgBusy)return;clips=[];resetH();mgStash=null;$('mgBack').hidden=true;$('mgResult').hidden=true;$('mgStatus').textContent='';mgRender()};
 
 function outSize(){
   const m=$('mgSize').value;
@@ -361,7 +408,7 @@ async function legacyMerge(){
       done+=clips[i].dur;
     }
     await sleep(250+adelay*1000);rec.stop();await finished;
-    const type=mime.split(';')[0],isMp4=type==='video/mp4';mgLastJoins=[];mgLastBlob=new Blob(chunks,{type});const url=URL.createObjectURL(mgLastBlob);
+    const type=mime.split(';')[0],isMp4=type==='video/mp4';mgLastJoins=[];mgLastKinds=[];mgLastBlob=new Blob(chunks,{type});const url=URL.createObjectURL(mgLastBlob);
     const pv=document.createElement('video');pv.src=url;pv.controls=true;pv.playsInline=true;
     $('mgOut').innerHTML='';$('mgOut').appendChild(pv);
     $('mgDl').href=url;$('mgDl').download='merged.'+(isMp4?'mp4':'webm');
@@ -382,6 +429,7 @@ async function legacyMerge(){
 // can't do it, legacyMerge() above is used instead.
 // ---------------------------------------------------------------------------------------------
 async function exactMerge(){
+  const cont=mgAutoContinue;mgAutoContinue=false;
   const[W,H]=outSize(),fit=$('mgFit').value,off=(parseInt($('mgOff').value,10)||0)/1000;
   const FPS=30,SR=48000,CH=2;
   if(!window.VideoEncoder||!window.AudioEncoder||!window.VideoFrame||!window.AudioData||!window.OfflineAudioContext||
@@ -406,7 +454,17 @@ async function exactMerge(){
     });
     if(!plan.length)throw new Error('everything was cut out, so there is nothing left to save.');
     const total=plan.reduce((a,q)=>a+q.e-q.s,0);
-    const joinsNow=[];{let acc=0;clips.forEach((x,i)=>{acc+=kept(x);if(i<clips.length-1)joinsNow.push(acc)})}
+    const joinsNow=[],kindsNow=[];
+    if(clips.length>1){let acc=0;clips.forEach((x,i)=>{acc+=kept(x);if(i<clips.length-1){joinsNow.push(acc);kindsNow.push('clip')}})}
+    else{ // map the existing joins, and the new cut points, onto the shorter video
+      const c0=clips[0],cuts=normCuts(c0);
+      const shift=t=>t-cuts.reduce((a,[s,e])=>a+(e<=t?e-s:0),0);
+      const pairs=[];
+      (c0.joins||[]).forEach((t,i)=>{if(!cuts.some(([s,e])=>t>s&&t<e))pairs.push([shift(t),(c0.jk&&c0.jk[i])||'clip'])});
+      cutJoins(c0).forEach(([a])=>pairs.push([shift(a),'cut']));
+      pairs.sort((x,y)=>x[0]-y[0]);
+      pairs.forEach(([t,k])=>{if(!joinsNow.length||t-joinsNow[joinsNow.length-1]>0.05){joinsNow.push(t);kindsNow.push(k)}else if(k==='cut')kindsNow[kindsNow.length-1]='cut'});
+    }
 
     const target=new Mp4Muxer.ArrayBufferTarget();
     const muxer=new Mp4Muxer.Muxer({target,video:{codec:vc.mux,width:W,height:H},audio:{codec:acfg.mux,sampleRate:SR,numberOfChannels:CH},fastStart:'in-memory'});
@@ -525,13 +583,14 @@ async function exactMerge(){
     await venc.flush();await aenc.flush();
     if(encErr)throw encErr;
     muxer.finalize();
-    mgLastJoins=joinsNow;mgLastBlob=new Blob([target.buffer],{type:'video/mp4'});const url=URL.createObjectURL(mgLastBlob);
+    mgLastJoins=joinsNow;mgLastKinds=kindsNow;mgLastBlob=new Blob([target.buffer],{type:'video/mp4'});const url=URL.createObjectURL(mgLastBlob);
     const pv=document.createElement('video');pv.src=url;pv.controls=true;pv.playsInline=true;
     $('mgOut').innerHTML='';$('mgOut').appendChild(pv);
     $('mgDl').href=url;$('mgDl').download='merged.mp4';
     $('mgNote').textContent='Saved as MP4 with exact timing for sound and picture.'+(vc.mux==='vp9'||acfg.mux==='opus'?' This browser used a newer codec, so very old players may not open it.':'');
     $('mgCut').hidden=!cutSupported;$('mgResult').hidden=false;mgBar(1);$('mgStatus').textContent='Done.';
     $('mgResult').scrollIntoView({behavior:'smooth'});
+    if(cont)await loadIntoEditor('fx','Cuts applied. The removed parts are gone and the rest is joined together. You can download this cut version from the box below, or carry on and add effects.',true);
   }catch(err){
     $('mgStatus').textContent='Something went wrong: '+(err&&err.message||err);
   }
@@ -548,22 +607,35 @@ $('mgGo').onclick=async()=>{
 };
 
 // ----- cut parts out of the finished video -----
-$('mgCut').onclick=async()=>{
-  if(mgBusy||!mgLastBlob)return;
+async function loadIntoEditor(stage,text,keepResult){
+  if(!mgLastBlob)return;
   const f=new File([mgLastBlob],'merged.'+(mgLastBlob.type==='video/mp4'?'mp4':'webm'),{type:mgLastBlob.type});
   const c=await clipMeta(f);if(!c)return;
-  c.joins=mgLastJoins.slice();
+  c.joins=mgLastJoins.slice();c.jk=mgLastKinds.slice();c.stage=stage;
   if(!mgStash)mgStash=clips;          // keep the original clips so you can go back to them
-  clips=[c];
+  clips=[c];resetH();
   $('mgSize').value='first';$('mgFit').value='fit';$('mgOff').value=0;
-  $('mgResult').hidden=true;$('mgBack').hidden=false;$('mgProg').hidden=true;
+  if(!keepResult)$('mgResult').hidden=true;
+  $('mgBack').hidden=false;$('mgProg').hidden=true;
   mgRender();
-  $('mgStatus').textContent='Your merged video is in the cut editor. Mark the parts you don’t want, then click Create video. “Back to my clips” returns to your original clips.';
+  $('mgStatus').textContent=text;
   $('cutCard').scrollIntoView({behavior:'smooth'});
-};
+}
+$('mgCut').onclick=()=>{if(!mgBusy)loadIntoEditor('cut','Your video is in the editor. Step 1 is for cutting parts out. If you only want effects, open step 2.')};
 $('mgBack').onclick=()=>{
   if(mgBusy||!mgStash)return;
-  clips=mgStash;mgStash=null;
+  clips=mgStash;mgStash=null;resetH();
   $('mgBack').hidden=true;$('mgResult').hidden=true;$('mgStatus').textContent='';
   mgRender();
 };
+
+// header buttons and keyboard shortcuts (Ctrl or Cmd + Z, and Ctrl + Y or Ctrl/Cmd + Shift + Z)
+$('mgUndo').onclick=undoH;$('mgRedo').onclick=redoH;
+document.addEventListener('keydown',e=>{
+  if($('mergeMode').hidden)return;
+  const t=e.target.tagName;if(t==='INPUT'||t==='TEXTAREA'||t==='SELECT')return;
+  if(!(e.ctrlKey||e.metaKey))return;
+  const k=e.key.toLowerCase();
+  if(k==='z'&&!e.shiftKey){e.preventDefault();undoH()}
+  else if(k==='y'||(k==='z'&&e.shiftKey)){e.preventDefault();redoH()}
+});

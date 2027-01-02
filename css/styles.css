@@ -166,3 +166,12 @@ footer{border-top:1px solid var(--line);margin-top:36px;padding:22px 0 40px;colo
 .ed .cutfx{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end}
 .ed .cutfx label{display:flex;flex-direction:column;gap:6px;font-size:.88rem;color:var(--mute)}
 .ed .cutfx select{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);min-width:210px}
+.ed .stages{display:flex;gap:6px;flex-wrap:wrap}
+.ed .stg{font:inherit;font-weight:600;font-size:.95rem;padding:9px 16px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--mute);cursor:pointer}
+.ed .stg.on{background:var(--acc);color:var(--accfg);border-color:var(--acc)}
+.ed[data-stage=cut] .only-fx,.ed[data-stage=fx] .only-cut{display:none!important}
+.ed .applybtn{width:100%;justify-content:center;padding:13px 18px}
+.ur{display:flex;gap:8px}
+.ed .stages .sp{flex:1}
+.ed .ub{font:inherit;font-weight:600;font-size:.9rem;padding:8px 14px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);cursor:pointer}
+.ed .ub:disabled{opacity:.4;cursor:default}
